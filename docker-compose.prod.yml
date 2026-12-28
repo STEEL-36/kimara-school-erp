@@ -24,6 +24,7 @@ services:
       USE_MYSQL_REPOSITORIES: "true"
       TEST_FIXTURES: "false"
       SEED_DEMO_DATA: "false"
+      DEMO_BOARDING_SEED: "false"
       ADMIN_RESET_ON_BOOT: "false"
       AUTH_ALLOW_USERID_LOGIN: "false"
       DB_USER: ${DB_USER:-school_erp_user}

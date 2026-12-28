@@ -1,10 +1,11 @@
 FROM dart:stable AS build
 WORKDIR /app
-COPY pubspec.yaml pubspec.lock ./
+COPY pubspec.yaml pubspec.lock* ./
 RUN dart pub get
 COPY . .
 RUN dart pub get
 RUN dart compile exe bin/main.dart -o bin/server
+RUN dart compile exe tool/hash_password.dart -o bin/hash_password
 
 FROM debian:bookworm-slim
 WORKDIR /app
@@ -15,6 +16,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
   && chown -R appuser:appuser /app /data/branding
 
 COPY --from=build --chown=appuser:appuser /app/bin/server /app/bin/server
+COPY --from=build --chown=appuser:appuser /app/bin/hash_password /app/bin/hash_password
 COPY --from=build --chown=appuser:appuser /app/config /app/config
 COPY --from=build --chown=appuser:appuser /app/sql /app/sql
 

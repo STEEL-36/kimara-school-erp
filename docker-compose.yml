@@ -41,7 +41,8 @@ services:
       redis:
         condition: service_started
     env_file:
-      - ./school_erp_server/.env
+      - path: ./school_erp_server/.env
+        required: false
     environment:
       SERVER_HOST: "0.0.0.0"
       SERVER_PORT: "8080"
