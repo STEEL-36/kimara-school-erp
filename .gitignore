@@ -1,0 +1,33 @@
+# General
+.DS_Store
+*.log
+*.tmp
+*.bak
+.idea/
+.vscode/
+.logs/
+known_hosts
+known_hosts.old
+
+# Flutter / Dart
+**/.dart_tool/
+**/.dart_tool_corrupt_*/
+**/.packages
+**/build/
+**/build_corrupt_backup/
+**/web_out/
+**/pubspec.lock
+
+# Server / Binaries / Runtime Data
+**/.env
+!**/.env*.example
+**/generated/
+*.exe
+backups/
+_hr_restore/
+branding_data/
+uploads/
+
+# Firebase
+**/google-services.json
+**/GoogleService-Info.plist

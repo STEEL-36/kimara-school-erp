@@ -1,0 +1,22 @@
+name: school_erp_server
+description: Dart HTTP backend for School ERP.
+publish_to: none
+
+environment:
+  sdk: ">=3.4.0 <4.0.0"
+
+dependencies:
+  dotenv: ^4.2.0
+  uuid: ^4.5.1
+  crypto: ^3.0.5
+  mysql_client: ^0.0.27
+  bcrypt: ^1.2.0
+  excel: ^4.0.6
+  mailer: ^6.1.2
+
+  archive: any
+  image: ^4.3.0
+  redis: ^4.1.0
+dev_dependencies:
+  lints: ^4.0.0
+  test: ^1.25.8

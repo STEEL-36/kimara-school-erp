@@ -1,0 +1,101 @@
+openapi: 3.0.3
+info:
+  title: Dello School ERP API
+  version: 1.0.0
+  description: Public REST API for Dello School ERP (JWT authenticated).
+servers:
+  - url: http://127.0.0.1:8080
+paths:
+  /health/live:
+    get:
+      summary: Liveness probe
+      responses:
+        '200':
+          description: Service alive
+  /health/ready:
+    get:
+      summary: Readiness probe
+      responses:
+        '200':
+          description: Dependencies healthy
+  /metrics:
+    get:
+      summary: Prometheus metrics
+      responses:
+        '200':
+          description: Text exposition format
+  /api/v1/auth/login:
+    post:
+      summary: Login with email/password (+ optional MFA)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email: { type: string }
+                password: { type: string }
+                mfaCode: { type: string }
+      responses:
+        '200':
+          description: Tokens issued
+  /api/v1/communication-center/summary:
+    get:
+      summary: Notification summary stats
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Unread, approvals, emergencies
+  /api/v1/communication-center/events:
+    get:
+      summary: SSE notification stream
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: text/event-stream
+  /api/v1/students:
+    get:
+      summary: List students
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Paginated students
+  /api/v1/students/batch-register:
+    post:
+      summary: Batch student admission (Excel base64)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Batch result
+  /api/v1/finance/payment-providers:
+    get:
+      summary: Available payment gateways
+      responses:
+        '200':
+          description: Provider codes
+  /api/v1/finance/payments/mpesa:
+    post:
+      summary: Initiate M-Pesa STK push
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Transaction started
+  /api/v1/schools/{schoolId}/campuses:
+    get:
+      summary: List campuses for school
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: schoolId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Campus list
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT

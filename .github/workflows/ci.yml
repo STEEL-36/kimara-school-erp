@@ -1,0 +1,118 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master, develop]
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: school_erp_server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - run: dart pub get
+      - run: dart analyze lib
+      - run: dart test
+      - name: Core infra, Enterprise Suite & OIDC tests
+        run: dart test test/core_infra_test.dart test/enterprise_suite_test.dart test/domain_relational_store_test.dart test/oidc_sso_test.dart
+      - name: Academic pipeline E2E
+        run: dart test test/e2e/academic_results_pipeline_e2e_test.dart
+      - name: Admissions and student lifecycle E2E
+        run: dart test test/e2e/student_lifecycle_e2e_test.dart test/e2e/headmaster_admissions_e2e_test.dart test/api_validation_test.dart
+      - name: Finance and attendance E2E
+        run: dart test test/e2e/finance_e2e_test.dart test/e2e/attendance_e2e_test.dart
+      - name: Auth E2E
+        run: dart test test/e2e/auth_e2e_test.dart
+
+  server-mysql:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: school_erp_server
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: test
+          MYSQL_DATABASE: school_erp
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h localhost -ptest"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - run: dart pub get
+      - name: Apply schema
+        run: |
+          sudo apt-get update && sudo apt-get install -y mysql-client
+          mysql -h 127.0.0.1 -P 3306 -u root -ptest school_erp < sql/init.sql
+          for f in sql/migrations/*.sql; do
+            mysql -h 127.0.0.1 -P 3306 -u root -ptest school_erp < "$f"
+          done
+      - name: MySQL integration tests
+        env:
+          CI_MYSQL: "true"
+          DB_HOST: 127.0.0.1
+          DB_PORT: "3306"
+          DB_USER: root
+          DB_PASS: test
+          DB_NAME: school_erp
+          REDIS_HOST: 127.0.0.1
+          REDIS_PORT: "6379"
+        run: dart test test/mysql_integration_test.dart
+
+  flutter:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: school_erp_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+      - run: flutter pub get
+      - run: flutter analyze lib
+      - run: flutter test
+
+  containers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build server Docker image
+        run: docker build -t school_erp_server:ci ./school_erp_server
+      - name: Validate nginx config syntax
+        run: |
+          docker run --rm -v "$PWD/school_erp_app/nginx.conf:/etc/nginx/conf.d/default.conf:ro" nginx:alpine \
+            sh -c "printf 'upstream server { server 127.0.0.1:8080; }\n' > /etc/nginx/conf.d/00-upstream.conf && nginx -t"
+      - name: Validate production compose config
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          DB_PASS: ci-db-password
+          REDIS_PASSWORD: ci-redis-password
+          JWT_SECRET: ci-0123456789abcdef0123456789abcdef0123456789
+          CORS_ALLOWED_ORIGINS: https://erp.example.com
+          APP_DOMAIN: erp.example.com
+        run: docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
