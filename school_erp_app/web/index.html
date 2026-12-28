@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base href="$FLUTTER_BASE_HREF">
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="KIMARA ISLAMIC CENTRE — school management platform">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="apple-mobile-web-app-title" content="KIMARA">
+  <link rel="apple-touch-icon" href="icons/Icon-192.png">
+  <link rel="icon" type="image/png" href="favicon.png">
+  <title>KIMARA ISLAMIC CENTRE</title>
+  <link rel="manifest" href="manifest.json">
+  <style>
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #f4f5f7;
+    }
+    #loading {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      color: #334155;
+      gap: 16px;
+    }
+    #loading .spinner {
+      width: 36px;
+      height: 36px;
+      border: 3px solid #dbe3ef;
+      border-top-color: #2563eb;
+      border-radius: 50%;
+      animation: spin 0.9s linear infinite;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+</head>
+<body>
+  <div id="loading">
+    <div class="spinner"></div>
+    <div>Loading School ERP…</div>
+    <div id="loading-hint" style="font-size:13px;color:#64748b;max-width:320px;text-align:center;">
+      First load can take up to a minute while the app prepares.
+    </div>
+  </div>
+  <script>
+    // Dev: drop stale Flutter service workers that can trap an old broken build.
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then(function (regs) {
+        regs.forEach(function (reg) { reg.unregister(); });
+      });
+    }
+    window.addEventListener('flutter-first-frame', function () {
+      var el = document.getElementById('loading');
+      if (el) el.remove();
+    });
+    window.addEventListener('error', function (e) {
+      var hint = document.getElementById('loading-hint');
+      if (hint) hint.textContent = 'Load error: ' + (e.message || 'unknown');
+    });
+    setTimeout(function () {
+      var hint = document.getElementById('loading-hint');
+      if (hint) {
+        hint.textContent = 'Still loading — try Chrome, or clear site data for 127.0.0.1 and refresh.';
+      }
+    }, 45000);
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

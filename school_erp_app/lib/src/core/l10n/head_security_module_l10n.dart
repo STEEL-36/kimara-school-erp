@@ -1,0 +1,43 @@
+import 'package:school_erp_app/l10n/app_localizations.dart';
+
+String localizedHeadSecurityModuleTitle(AppLocalizations l10n, String id) => switch (id) {
+      'personnel' => l10n.secModPersonnelTitle,
+      'rosters' => l10n.secModRostersTitle,
+      'gate-passes' => l10n.secModGatePassesTitle,
+      'access' => l10n.secModAccessTitle,
+      'visitors' => l10n.secModVisitorsTitle,
+      'vehicles' => l10n.secModVehiclesTitle,
+      'incidents' => l10n.secModIncidentsTitle,
+      'investigations' => l10n.secModInvestigationsTitle,
+      'student-safety' => l10n.secModStudentSafetyTitle,
+      'emergencies' => l10n.secModEmergenciesTitle,
+      'drills' => l10n.secModDrillsTitle,
+      'cctv' => l10n.secModCctvTitle,
+      'patrols' => l10n.secModPatrolsTitle,
+      'lost-found' => l10n.secModLostFoundTitle,
+      'equipment' => l10n.secModEquipmentTitle,
+      'comms' => l10n.secModCommsTitle,
+      'reports' => l10n.secModReportsTitle,
+      _ => id,
+    };
+
+String localizedHeadSecurityModuleSubtitle(AppLocalizations l10n, String id) => switch (id) {
+      'personnel' => l10n.secModPersonnelSubtitle,
+      'rosters' => l10n.secModRostersSubtitle,
+      'gate-passes' => l10n.secModGatePassesSubtitle,
+      'access' => l10n.secModAccessSubtitle,
+      'visitors' => l10n.secModVisitorsSubtitle,
+      'vehicles' => l10n.secModVehiclesSubtitle,
+      'incidents' => l10n.secModIncidentsSubtitle,
+      'investigations' => l10n.secModInvestigationsSubtitle,
+      'student-safety' => l10n.secModStudentSafetySubtitle,
+      'emergencies' => l10n.secModEmergenciesSubtitle,
+      'drills' => l10n.secModDrillsSubtitle,
+      'cctv' => l10n.secModCctvSubtitle,
+      'patrols' => l10n.secModPatrolsSubtitle,
+      'lost-found' => l10n.secModLostFoundSubtitle,
+      'equipment' => l10n.secModEquipmentSubtitle,
+      'comms' => l10n.secModCommsSubtitle,
+      'reports' => l10n.secModReportsSubtitle,
+      _ => '',
+    };

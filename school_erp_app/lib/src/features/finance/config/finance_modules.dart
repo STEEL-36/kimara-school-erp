@@ -1,0 +1,40 @@
+import 'package:flutter/material.dart';
+
+class FinanceModule {
+  const FinanceModule({required this.id, required this.title, required this.subtitle, required this.icon, required this.route});
+  final String id, title, subtitle, route;
+  final IconData icon;
+}
+
+abstract final class FinanceModules {
+  static const all = [
+    FinanceModule(
+      id: 'pending',
+      title: 'Pending fee assignment',
+      subtitle: 'Accept students & assign tuition installments',
+      icon: Icons.how_to_reg_outlined,
+      route: '/finance/pending-admissions',
+    ),
+    FinanceModule(
+      id: 'invoices',
+      title: 'Fee collection',
+      subtitle: 'Invoices and outstanding balances',
+      icon: Icons.payments_outlined,
+      route: '/finance/invoices',
+    ),
+    FinanceModule(
+      id: 'payments',
+      title: 'Record payment',
+      subtitle: 'Cash, mobile money, bank transfer',
+      icon: Icons.point_of_sale_outlined,
+      route: '/finance/payments',
+    ),
+    FinanceModule(
+      id: 'categories',
+      title: 'Fee categories',
+      subtitle: 'Tuition, transport, boarding structures',
+      icon: Icons.category_outlined,
+      route: '/finance/categories',
+    ),
+  ];
+}

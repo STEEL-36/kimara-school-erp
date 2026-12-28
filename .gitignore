@@ -15,8 +15,11 @@ known_hosts.old
 **/.packages
 **/build/
 **/build_corrupt_backup/
+**/android/build/
+**/.gradle/
 **/web_out/
 **/pubspec.lock
+**/.flutter-plugins-dependencies
 
 # Server / Binaries / Runtime Data
 **/.env

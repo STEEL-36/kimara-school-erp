@@ -1,0 +1,41 @@
+import 'package:school_erp_app/l10n/app_localizations.dart';
+
+String localizedHeadBoardingModuleTitle(AppLocalizations l10n, String id) => switch (id) {
+      'hostels' => l10n.hbModHostelsTitle,
+      'allocations' => l10n.hbModAllocationsTitle,
+      'transfers' => l10n.hbModTransfersTitle,
+      'students' => l10n.hbModStudentsTitle,
+      'checkin' => l10n.hbModCheckInTitle,
+      'attendance' => l10n.hbModAttendanceTitle,
+      'leave' => l10n.hbModLeaveTitle,
+      'welfare' => l10n.hbModWelfareTitle,
+      'health' => l10n.hbModHealthTitle,
+      'discipline' => l10n.hbModDisciplineTitle,
+      'visitors' => l10n.hbModVisitorsTitle,
+      'maintenance' => l10n.hbModMaintenanceTitle,
+      'lostfound' => l10n.hbModLostFoundTitle,
+      'communication' => l10n.hbModCommunicationTitle,
+      'reports' => l10n.hbModReportsTitle,
+      'pending' => l10n.hbModPendingTitle,
+      _ => id,
+    };
+
+String localizedHeadBoardingModuleSubtitle(AppLocalizations l10n, String id) => switch (id) {
+      'hostels' => l10n.hbModHostelsSubtitle,
+      'allocations' => l10n.hbModAllocationsSubtitle,
+      'transfers' => l10n.hbModTransfersSubtitle,
+      'students' => l10n.hbModStudentsSubtitle,
+      'checkin' => l10n.hbModCheckInSubtitle,
+      'attendance' => l10n.hbModAttendanceSubtitle,
+      'leave' => l10n.hbModLeaveSubtitle,
+      'welfare' => l10n.hbModWelfareSubtitle,
+      'health' => l10n.hbModHealthSubtitle,
+      'discipline' => l10n.hbModDisciplineSubtitle,
+      'visitors' => l10n.hbModVisitorsSubtitle,
+      'maintenance' => l10n.hbModMaintenanceSubtitle,
+      'lostfound' => l10n.hbModLostFoundSubtitle,
+      'communication' => l10n.hbModCommunicationSubtitle,
+      'reports' => l10n.hbModReportsSubtitle,
+      'pending' => l10n.hbModPendingSubtitle,
+      _ => '',
+    };
