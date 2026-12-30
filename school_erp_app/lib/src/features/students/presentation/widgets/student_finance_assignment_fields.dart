@@ -74,12 +74,24 @@ class _StudentFinanceAssignmentFieldsState extends ConsumerState<StudentFinanceA
           loading: () => const LinearProgressIndicator(),
           error: (_, __) => const SizedBox.shrink(),
           data: (structures) {
-            if (structures.isEmpty) return const SizedBox.shrink();
+            final matching = structures.where((s) {
+              final sClass = '${s['className'] ?? s['class_name'] ?? ''}'.trim().toLowerCase();
+              final sType = '${s['studentType'] ?? s['student_type'] ?? ''}'.trim().toUpperCase();
+              if (sClass.isNotEmpty && sClass != widget.student.className.trim().toLowerCase()) {
+                return false;
+              }
+              if (sType.isNotEmpty && sType != widget.student.studentType.trim().toUpperCase()) {
+                return false;
+              }
+              return true;
+            }).toList();
+            final visible = matching.isNotEmpty ? matching : structures;
+            if (visible.isEmpty) return const SizedBox.shrink();
             return Wrap(
               spacing: 8,
               runSpacing: 8,
               children: [
-                for (final s in structures)
+                for (final s in visible)
                   ActionChip(
                     label: Text(
                       context.l10n.sfafStructureChip(

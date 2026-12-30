@@ -1,8 +1,10 @@
 import 'dart:convert';
 
 import 'package:excel/excel.dart';
+import 'package:school_erp_server/src/models/school_structure.dart';
 import 'package:school_erp_server/src/repositories/school_config_repository.dart';
 import 'package:school_erp_server/src/services/hr_service.dart';
+import 'package:school_erp_server/src/services/school_structure_catalog.dart';
 import 'package:school_erp_server/src/services/student_batch_template_data.dart';
 
 class HrStaffBatchRowError {
@@ -223,8 +225,23 @@ class HrStaffBatchService {
 
   Future<List<int>> generateTemplateBytesForSchool({required String schoolId}) async {
     final classSet = <String>{};
+    SchoolStructure? structure;
     if (_schoolConfig != null && schoolId.isNotEmpty) {
       try {
+        structure = await _schoolConfig!.getSchoolStructure(schoolId);
+        if (structure == null) {
+          final school = await _schoolConfig!.getSchool(schoolId);
+          if (school != null) {
+            structure = SchoolStructure.fromType(
+              id: 'cfg-$schoolId',
+              schoolId: schoolId,
+              type: school.structureType,
+              boardingEnabled: true,
+              transportEnabled: true,
+              createdAt: DateTime.now().toUtc().toIso8601String(),
+            );
+          }
+        }
         for (final c in await _schoolConfig!.listClasses(schoolId)) {
           if (c.isActive && c.className.trim().isNotEmpty) {
             classSet.add(c.className.trim());
@@ -232,7 +249,32 @@ class HrStaffBatchService {
         }
       } catch (_) {}
     }
-    classSet.addAll(BatchTemplateLookupContext.defaultClasses);
+    if (classSet.isEmpty && structure != null) {
+      classSet.addAll(SchoolStructureCatalog.enabledLevelNames(structure));
+    }
+    if (classSet.isEmpty) {
+      classSet.addAll(BatchTemplateLookupContext.defaultClasses);
+    }
+
+    List<String>? teachingFilter;
+    List<String>? nonTeachingFilter;
+    if (structure != null) {
+      final vis = SchoolStructureCatalog.roleVisibilityFor(
+        type: structure.structureType,
+        structure: structure,
+        enabledModules: SchoolStructureCatalog.modulesForStructure(structure).toSet(),
+      );
+      bool keepDesignation(String label) {
+        final meta = _designationMeta[label];
+        if (meta == null) return true;
+        return vis[meta.roleId] ?? true;
+      }
+
+      final t = _teachingDesignations.where(keepDesignation).toList();
+      final nt = _nonTeachingDesignations.where(keepDesignation).toList();
+      if (t.isNotEmpty) teachingFilter = t;
+      if (nt.isNotEmpty) nonTeachingFilter = nt;
+    }
 
     final deptNames = <String>{};
     if (schoolId.isNotEmpty) {
@@ -248,15 +290,21 @@ class HrStaffBatchService {
     return generateTemplateBytes(
       classes: classSet.toList(),
       departments: deptNames.toList(),
+      teachingDesignations: teachingFilter,
+      nonTeachingDesignations: nonTeachingFilter,
     );
   }
 
   List<int> generateTemplateBytes({
     List<String>? classes,
     List<String>? departments,
+    List<String>? teachingDesignations,
+    List<String>? nonTeachingDesignations,
   }) {
     final classOptions = classes ?? BatchTemplateLookupContext.defaultClasses;
     final departmentOptions = departments ?? _departmentNames;
+    final teachingOptions = teachingDesignations ?? _teachingDesignations;
+    final nonTeachingOptions = nonTeachingDesignations ?? _nonTeachingDesignations;
 
     final excel = Excel.createExcel();
     final defaultSheet = excel.getDefaultSheet() ?? excel.sheets.keys.first;
@@ -285,7 +333,18 @@ class HrStaffBatchService {
     );
 
     sheet.appendRow(_schema.map((c) => TextCellValue(c.key)).toList());
-    sheet.appendRow(_schema.map((c) => TextCellValue(c.sample)).toList());
+    final sampleClass = classOptions.isNotEmpty ? classOptions.first : 'Standard I';
+    final sampleTeaching = teachingOptions.isNotEmpty ? teachingOptions.first : 'Subject Teacher';
+    sheet.appendRow(
+      _schema.map((c) {
+        final v = switch (c.key) {
+          'classesAssigned' => sampleClass,
+          'designation' => sampleTeaching,
+          _ => c.sample,
+        };
+        return TextCellValue(v);
+      }).toList(),
+    );
 
     for (var i = 0; i < _schema.length; i++) {
       final col = _schema[i];
@@ -319,7 +378,12 @@ class HrStaffBatchService {
       ),
     ]);
 
-    final optionColumns = _buildOptionColumns(classOptions: classOptions, departmentOptions: departmentOptions);
+    final optionColumns = _buildOptionColumns(
+      classOptions: classOptions,
+      departmentOptions: departmentOptions,
+      teachingOptions: teachingOptions,
+      nonTeachingOptions: nonTeachingOptions,
+    );
     final optionsSheet = excel[optionsSheetName];
     for (var c = 0; c < optionColumns.length; c++) {
       final col = optionColumns[c];
@@ -458,7 +522,10 @@ class HrStaffBatchService {
   List<TemplateOptionColumn> _buildOptionColumns({
     required List<String> classOptions,
     required List<String> departmentOptions,
+    required List<String> teachingOptions,
+    required List<String> nonTeachingOptions,
   }) {
+    final allDesignations = {...teachingOptions, ...nonTeachingOptions}.toList();
     final allDistricts = <String>[
       for (final d in BatchTemplateLookupContext.regionDistricts.values) ...d,
     ];
@@ -484,11 +551,11 @@ class HrStaffBatchService {
         definedName: 'S_MAR',
       ),
       const TemplateOptionColumn(header: 'staffType', values: ['TEACHING', 'NON_TEACHING'], definedName: 'S_TYP'),
-      TemplateOptionColumn(header: 'allDesignations', values: _designationMeta.keys.toList(), definedName: 'S_DES'),
-      const TemplateOptionColumn(header: 'teachingDesignations', values: _teachingDesignations, definedName: 'S_DES_T'),
-      const TemplateOptionColumn(
+      TemplateOptionColumn(header: 'allDesignations', values: allDesignations, definedName: 'S_DES'),
+      TemplateOptionColumn(header: 'teachingDesignations', values: teachingOptions, definedName: 'S_DES_T'),
+      TemplateOptionColumn(
         header: 'nonTeachingDesignations',
-        values: _nonTeachingDesignations,
+        values: nonTeachingOptions,
         definedName: 'S_DES_NT',
       ),
       TemplateOptionColumn(header: 'department', values: departmentOptions, definedName: 'S_DEP'),

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:excel/excel.dart';
 import 'package:school_erp_server/src/auth/jwt_claims.dart';
 import 'package:school_erp_server/src/http/enterprise_complete_routes.dart';
 import 'package:school_erp_server/src/http/enterprise_suite_routes.dart';
@@ -8,9 +9,12 @@ import 'package:school_erp_server/src/http/hr_routes.dart';
 import 'package:school_erp_server/src/models/auth_user.dart';
 import 'package:school_erp_server/src/models/erp_role.dart';
 import 'package:school_erp_server/src/models/invoice_summary.dart';
+import 'package:school_erp_server/src/models/school_structure.dart';
+import 'package:school_erp_server/src/models/school_structure_type.dart';
 import 'package:school_erp_server/src/models/student_registration.dart';
 import 'package:school_erp_server/src/repositories/finance_repository.dart';
 import 'package:school_erp_server/src/repositories/hr_repository.dart';
+import 'package:school_erp_server/src/repositories/school_config_repository.dart';
 import 'package:school_erp_server/src/repositories/student_repository.dart';
 import 'package:school_erp_server/src/repositories/workflow_action_repository.dart';
 import 'package:school_erp_server/src/repositories/workflow_state_repository.dart';
@@ -18,7 +22,10 @@ import 'package:school_erp_server/src/services/enterprise_complete_service.dart'
 import 'package:school_erp_server/src/services/enterprise_suite_service.dart';
 import 'package:school_erp_server/src/services/finance_service.dart';
 import 'package:school_erp_server/src/services/hr_service.dart';
+import 'package:school_erp_server/src/services/hr_staff_batch_service.dart';
 import 'package:school_erp_server/src/services/rbac_service.dart';
+import 'package:school_erp_server/src/services/school_structure_catalog.dart';
+import 'package:school_erp_server/src/services/student_batch_service.dart';
 import 'package:school_erp_server/src/services/student_service.dart';
 import 'package:school_erp_server/src/services/workflow_action_service.dart';
 import 'package:school_erp_server/src/services/workflow_transition_service.dart';
@@ -333,6 +340,118 @@ void main() {
         bankControlNumber: '991230003333',
       );
       expect(updatedCtrl.bankControlNumber, '991230003333');
+    });
+
+    test('Student & Staff batch templates and admissions enforce chosen school structure and levels', () async {
+      final configRepo = InMemorySchoolConfigRepository.test();
+      const primaryDaySchoolId = 'sch-primary-day';
+      final primaryStruct = SchoolStructure.fromType(
+        id: 'str-prim',
+        schoolId: primaryDaySchoolId,
+        type: SchoolStructureType.primary,
+        boardingEnabled: false,
+        transportEnabled: false,
+        createdAt: '2026-01-01T00:00:00Z',
+      );
+      await configRepo.saveSchoolStructure(primaryStruct);
+      await configRepo.replaceClasses(
+        primaryDaySchoolId,
+        SchoolStructureCatalog.generateAcademicLevelsFromStructure(
+          schoolId: primaryDaySchoolId,
+          structure: primaryStruct,
+        ),
+      );
+
+      final studentRepo = InMemoryStudentRepository();
+      final studentSvc = StudentService(studentRepo)..bindSchoolConfig(configRepo);
+      final studentBatch = StudentBatchService(studentSvc, schoolConfig: configRepo);
+
+      // Student template for primary-day school contains Standard I..VII, NEVER Form 1 or BOARDING
+      final stuTemplateBytes = await studentBatch.generateTemplateBytesForSchool(schoolId: primaryDaySchoolId);
+      final stuBook = Excel.decodeBytes(stuTemplateBytes);
+      final stuSampleRow = stuBook.tables['Students']!.rows[1].map((c) => '${c?.value ?? ''}').toList();
+      expect(stuSampleRow.contains('Standard I'), isTrue);
+      expect(stuSampleRow.contains('Form 1'), isFalse);
+
+      final optCols = stuBook.tables['Options']!;
+      final optHeaders = optCols.rows.first.map((c) => '${c?.value ?? ''}').toList();
+      final classCol = optHeaders.indexOf('className');
+      final classValues = [
+        for (var r = 1; r < optCols.rows.length; r++)
+          if (classCol < optCols.rows[r].length && '${optCols.rows[r][classCol]?.value ?? ''}'.isNotEmpty)
+            '${optCols.rows[r][classCol]?.value}',
+      ];
+      expect(classValues, contains('Standard I'));
+      expect(classValues.any((c) => c.toLowerCase().contains('form')), isFalse);
+
+      // Single admission rejects Form I or BOARDING for a Primary-only Day school
+      await expectLater(
+        () => studentSvc.admitStudent({
+          'schoolId': primaryDaySchoolId,
+          'admissionNo': 'ADM-BAD-CLS',
+          'firstName': 'Asha',
+          'lastName': 'Juma',
+          'gender': 'FEMALE',
+          'dateOfBirth': '2012-01-01',
+          'nationality': 'Tanzanian',
+          'className': 'Form I',
+          'streamName': 'A',
+          'academicYear': '2026',
+          'studentType': 'DAY_SCHOLAR',
+        }),
+        throwsArgumentError,
+      );
+      await expectLater(
+        () => studentSvc.admitStudent({
+          'schoolId': primaryDaySchoolId,
+          'admissionNo': 'ADM-BAD-BRD',
+          'firstName': 'Asha',
+          'lastName': 'Juma',
+          'gender': 'FEMALE',
+          'dateOfBirth': '2016-01-01',
+          'nationality': 'Tanzanian',
+          'className': 'Standard I',
+          'streamName': 'A',
+          'academicYear': '2026',
+          'studentType': 'BOARDING',
+        }),
+        throwsArgumentError,
+      );
+
+      // Staff batch template for primary-day school contains only Standard I..VII and excludes Head Matron / Driver
+      final localRbac = RbacService();
+      final hrSvc = HrService(
+        InMemoryHrRepository.test(),
+        WorkflowActionService(
+          localRbac,
+          WorkflowTransitionService(InMemoryWorkflowStateRepository()),
+          InMemoryWorkflowActionRepository(),
+        ),
+        localRbac,
+      );
+      final staffBatch = HrStaffBatchService(hrSvc, schoolConfig: configRepo);
+      final staffBytes = await staffBatch.generateTemplateBytesForSchool(schoolId: primaryDaySchoolId);
+      final staffBook = Excel.decodeBytes(staffBytes);
+      final staffOpt = staffBook.tables['Options']!;
+      final staffHeaders = staffOpt.rows.first.map((c) => '${c?.value ?? ''}').toList();
+      final staffClsCol = staffHeaders.indexOf('classesAssigned');
+      final staffDesCol = staffHeaders.indexOf('allDesignations');
+      final staffClasses = [
+        for (var r = 1; r < staffOpt.rows.length; r++)
+          if (staffClsCol < staffOpt.rows[r].length && '${staffOpt.rows[r][staffClsCol]?.value ?? ''}'.isNotEmpty)
+            '${staffOpt.rows[r][staffClsCol]?.value}',
+      ];
+      final staffDesignations = [
+        for (var r = 1; r < staffOpt.rows.length; r++)
+          if (staffDesCol < staffOpt.rows[r].length && '${staffOpt.rows[r][staffDesCol]?.value ?? ''}'.isNotEmpty)
+            '${staffOpt.rows[r][staffDesCol]?.value}',
+      ];
+      expect(staffClasses, contains('Standard I'));
+      expect(staffClasses.any((c) => c.toLowerCase().contains('form')), isFalse);
+      expect(staffDesignations, contains('Cashier'));
+      expect(staffDesignations, contains('Chief Accountant'));
+      expect(staffDesignations.contains('Head Matron'), isFalse);
+      expect(staffDesignations.contains('Driver'), isFalse);
     });
 
     test('Procurement PO -> Self-Approval Blocked -> Chief Approves -> GRN -> 3-Way Match -> Voucher -> Paid + GL', () async {

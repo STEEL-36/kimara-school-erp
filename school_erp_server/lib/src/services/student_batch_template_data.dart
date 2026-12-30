@@ -1,11 +1,13 @@
 import 'dart:convert';
 
 import 'package:archive/archive.dart';
+import 'package:school_erp_server/src/models/school_structure.dart';
 import 'package:school_erp_server/src/repositories/catalog_store.dart';
 import 'package:school_erp_server/src/repositories/school_config_repository.dart';
 import 'package:school_erp_server/src/services/head_boarding_service.dart';
 import 'package:school_erp_server/src/services/head_driver_service.dart';
 import 'package:school_erp_server/src/services/hr_service.dart';
+import 'package:school_erp_server/src/services/school_structure_catalog.dart';
 
 class ExcelTemplateEnhancer {
   static String columnLetter(int zeroBasedIndex) {
@@ -127,6 +129,12 @@ class BatchTemplateLookupContext {
   BatchTemplateLookupContext({
     required this.classes,
     required this.streams,
+    this.academicUnits = const ['LOWER', 'SECONDARY'],
+    this.divisions = const ['PRE_PRIMARY', 'PRIMARY', 'SECONDARY', 'A_LEVEL'],
+    this.studentTypes = const ['DAY_SCHOLAR', 'BOARDING'],
+    this.transportOptions = const ['NO', 'YES'],
+    this.boardingEnabled = true,
+    this.transportEnabled = true,
     required this.buses,
     required this.drivers,
     required this.routes,
@@ -147,6 +155,12 @@ class BatchTemplateLookupContext {
 
   final List<String> classes;
   final List<String> streams;
+  final List<String> academicUnits;
+  final List<String> divisions;
+  final List<String> studentTypes;
+  final List<String> transportOptions;
+  final bool boardingEnabled;
+  final bool transportEnabled;
   final List<String> buses;
   final List<String> drivers;
   final List<String> routes;
@@ -236,8 +250,23 @@ class BatchTemplateLookupContext {
   }) async {
     final classSet = <String>{};
     final streamSet = <String>{'A', 'B', 'C', 'D', 'E'};
+    SchoolStructure? structure;
     if (schoolConfig != null && schoolId.isNotEmpty) {
       try {
+        structure = await schoolConfig.getSchoolStructure(schoolId);
+        if (structure == null) {
+          final school = await schoolConfig.getSchool(schoolId);
+          if (school != null) {
+            structure = SchoolStructure.fromType(
+              id: 'cfg-$schoolId',
+              schoolId: schoolId,
+              type: school.structureType,
+              boardingEnabled: true,
+              transportEnabled: true,
+              createdAt: DateTime.now().toUtc().toIso8601String(),
+            );
+          }
+        }
         final configuredClasses = await schoolConfig.listClasses(schoolId);
         for (final c in configuredClasses) {
           if (c.isActive && c.className.trim().isNotEmpty) {
@@ -246,11 +275,37 @@ class BatchTemplateLookupContext {
         }
       } catch (_) {}
     }
+    if (classSet.isEmpty && structure != null) {
+      classSet.addAll(SchoolStructureCatalog.enabledLevelNames(structure));
+    }
     if (classSet.isEmpty) {
       classSet.addAll(defaultClasses);
-    } else {
-      classSet.addAll(defaultClasses);
     }
+
+    final academicUnits = structure != null
+        ? <String>[
+            if (structure.prePrimaryEnabled || structure.primaryEnabled) 'LOWER',
+            if (structure.secondaryEnabled || structure.aLevelEnabled) 'SECONDARY',
+          ]
+        : const <String>['LOWER', 'SECONDARY'];
+    final divisions = structure != null
+        ? <String>[
+            if (structure.prePrimaryEnabled) 'PRE_PRIMARY',
+            if (structure.primaryEnabled) 'PRIMARY',
+            if (structure.secondaryEnabled) 'SECONDARY',
+            if (structure.aLevelEnabled) 'A_LEVEL',
+          ]
+        : const <String>['PRE_PRIMARY', 'PRIMARY', 'SECONDARY', 'A_LEVEL'];
+    final boardingEnabled = structure?.boardingEnabled ?? true;
+    final transportEnabled = structure?.transportEnabled ?? true;
+    final studentTypes = <String>[
+      'DAY_SCHOLAR',
+      if (boardingEnabled) 'BOARDING',
+    ];
+    final transportOptions = <String>[
+      'NO',
+      if (transportEnabled) 'YES',
+    ];
 
     // Load Transport (live vehicles, drivers, routes + Chalinze Pwani base routes).
     final busById = <String, String>{};
@@ -265,7 +320,7 @@ class BatchTemplateLookupContext {
     final driverToRoutes = <String, Set<String>>{};
     final routeToStops = <String, Set<String>>{};
 
-    if (catalog != null && schoolId.isNotEmpty) {
+    if (boardingEnabled && catalog != null && schoolId.isNotEmpty) {
       try {
         for (final rec in await catalog.listForSchool('vehicles', schoolId)) {
           final f = rec.fields;
@@ -307,7 +362,25 @@ class BatchTemplateLookupContext {
       } catch (_) {}
     }
 
-    if (headDriver != null) {
+    if (!transportEnabled) {
+      busList
+        ..clear()
+        ..add('Not enabled for school');
+      driverList
+        ..clear()
+        ..add('Not enabled for school');
+      routeNames
+        ..clear()
+        ..add('Not enabled for school');
+      allStops
+        ..clear()
+        ..add('Not enabled for school');
+      busToDrivers.clear();
+      driverToBuses.clear();
+      busToRoutes.clear();
+      driverToRoutes.clear();
+      routeToStops.clear();
+    } else if (headDriver != null) {
       try {
         for (final v in await headDriver.listVehicles()) {
           if (v.plateNumber.trim().isEmpty) continue;
@@ -344,7 +417,7 @@ class BatchTemplateLookupContext {
       } catch (_) {}
     }
 
-    if (catalog != null && schoolId.isNotEmpty) {
+    if (boardingEnabled && catalog != null && schoolId.isNotEmpty) {
       try {
         for (final rec in await catalog.listForSchool('routes', schoolId)) {
           final f = rec.fields;
@@ -394,34 +467,55 @@ class BatchTemplateLookupContext {
         }
       } catch (_) {}
     }
-    driverList.addAll(hrDrivers);
 
-    // Ensure Chalinze, Pwani routes & pickups are present when no custom school routes exist (or add unassigned stops).
-    if (routeNames.isEmpty) {
-      for (final entry in chalinzeBaseRoutes.entries) {
-        routeNames.add(entry.key);
-        allStops.addAll(entry.value);
-        routeToStops.putIfAbsent(entry.key, () => <String>{}).addAll(entry.value);
-      }
-    } else {
-      for (final rName in routeNames) {
-        routeToStops.putIfAbsent(rName, () => <String>{});
-        if (routeToStops[rName]!.isEmpty && chalinzeBaseRoutes.containsKey(rName)) {
-          routeToStops[rName]!.addAll(chalinzeBaseRoutes[rName]!);
-          allStops.addAll(chalinzeBaseRoutes[rName]!);
+    if (transportEnabled) {
+      driverList.addAll(hrDrivers);
+
+      // Ensure Chalinze, Pwani routes & pickups are present when no custom school routes exist (or add unassigned stops).
+      if (routeNames.isEmpty) {
+        for (final entry in chalinzeBaseRoutes.entries) {
+          routeNames.add(entry.key);
+          allStops.addAll(entry.value);
+          routeToStops.putIfAbsent(entry.key, () => <String>{}).addAll(entry.value);
+        }
+      } else {
+        for (final rName in routeNames) {
+          routeToStops.putIfAbsent(rName, () => <String>{});
+          if (routeToStops[rName]!.isEmpty && chalinzeBaseRoutes.containsKey(rName)) {
+            routeToStops[rName]!.addAll(chalinzeBaseRoutes[rName]!);
+            allStops.addAll(chalinzeBaseRoutes[rName]!);
+          }
         }
       }
-    }
-    if (allStops.isEmpty) {
-      for (final stops in chalinzeBaseRoutes.values) {
-        allStops.addAll(stops);
+      if (allStops.isEmpty) {
+        for (final stops in chalinzeBaseRoutes.values) {
+          allStops.addAll(stops);
+        }
       }
-    }
-    if (busList.isEmpty) {
-      busList.addAll(defaultChalinzeBuses);
-    }
-    if (driverList.isEmpty) {
-      driverList.addAll(defaultChalinzeDrivers);
+      if (busList.isEmpty) {
+        busList.addAll(defaultChalinzeBuses);
+      }
+      if (driverList.isEmpty) {
+        driverList.addAll(defaultChalinzeDrivers);
+      }
+    } else {
+      busList
+        ..clear()
+        ..add('Not enabled for school');
+      driverList
+        ..clear()
+        ..add('Not enabled for school');
+      routeNames
+        ..clear()
+        ..add('Not enabled for school');
+      allStops
+        ..clear()
+        ..add('Not enabled for school');
+      busToDrivers.clear();
+      driverToBuses.clear();
+      busToRoutes.clear();
+      driverToRoutes.clear();
+      routeToStops.clear();
     }
 
     // Link unassigned buses/drivers cleanly so choosing either always yields available routes/counterparts.
@@ -455,7 +549,23 @@ class BatchTemplateLookupContext {
     final dormToRooms = <String, Set<String>>{};
     final dormToBeds = <String, Set<String>>{};
 
-    if (headBoarding != null) {
+    if (!boardingEnabled) {
+      dormList
+        ..clear()
+        ..add('Day school only');
+      matronList
+        ..clear()
+        ..add('Day school only');
+      roomList
+        ..clear()
+        ..add('Day school only');
+      bedList
+        ..clear()
+        ..add('Day school only');
+      dormToMatrons.clear();
+      dormToRooms.clear();
+      dormToBeds.clear();
+    } else if (headBoarding != null) {
       try {
         for (final h in await headBoarding.listHostels()) {
           final name = h.name.trim();
@@ -484,7 +594,7 @@ class BatchTemplateLookupContext {
       } catch (_) {}
     }
 
-    if (catalog != null && schoolId.isNotEmpty) {
+    if (boardingEnabled && catalog != null && schoolId.isNotEmpty) {
       try {
         for (final resource in const ['dormitories', 'hostels']) {
           for (final rec in await catalog.listForSchool(resource, schoolId)) {
@@ -514,9 +624,11 @@ class BatchTemplateLookupContext {
       } catch (_) {}
     }
 
-    if (dormList.isEmpty) dormList.addAll(defaultDormitories);
-    if (matronList.isEmpty) matronList.addAll(defaultMatrons);
-    if (roomList.isEmpty) roomList.addAll(defaultRooms);
+    if (boardingEnabled) {
+      if (dormList.isEmpty) dormList.addAll(defaultDormitories);
+      if (matronList.isEmpty) matronList.addAll(defaultMatrons);
+      if (roomList.isEmpty) roomList.addAll(defaultRooms);
+    }
 
     final resolvedDorms = dormList.toList();
     final resolvedMatrons = matronList.toList();
@@ -535,6 +647,12 @@ class BatchTemplateLookupContext {
     return BatchTemplateLookupContext(
       classes: classSet.toList(),
       streams: streamSet.toList(),
+      academicUnits: academicUnits.isEmpty ? const ['LOWER', 'SECONDARY'] : academicUnits,
+      divisions: divisions.isEmpty ? const ['PRIMARY'] : divisions,
+      studentTypes: studentTypes,
+      transportOptions: transportOptions,
+      boardingEnabled: boardingEnabled,
+      transportEnabled: transportEnabled,
       buses: resolvedBuses,
       drivers: resolvedDrivers,
       routes: resolvedRoutes,
@@ -594,15 +712,19 @@ class BatchTemplateLookupContext {
         values: const ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'UNKNOWN'],
         definedName: 'O_BLD',
       ),
-      TemplateOptionColumn(header: 'academicUnit', values: const ['LOWER', 'SECONDARY'], definedName: 'O_UNI'),
+      TemplateOptionColumn(
+        header: 'academicUnit',
+        values: academicUnits,
+        definedName: 'O_UNI',
+      ),
       TemplateOptionColumn(
         header: 'division',
-        values: const ['PRE_PRIMARY', 'PRIMARY', 'SECONDARY', 'A_LEVEL'],
+        values: divisions,
         definedName: 'O_DIV',
       ),
       TemplateOptionColumn(header: 'className', values: classes, definedName: 'O_CLS'),
       TemplateOptionColumn(header: 'streamName', values: streams, definedName: 'O_STM'),
-      TemplateOptionColumn(header: 'studentType', values: const ['DAY_SCHOLAR', 'BOARDING'], definedName: 'O_TYP'),
+      TemplateOptionColumn(header: 'studentType', values: studentTypes, definedName: 'O_TYP'),
       TemplateOptionColumn(
         header: 'transferStatus',
         values: const ['NO', 'YES', 'NOT_APPLICABLE', 'PENDING', 'APPROVED'],
@@ -622,7 +744,7 @@ class BatchTemplateLookupContext {
         values: const ['FATHER', 'MOTHER', 'GUARDIAN'],
         definedName: 'O_PRM',
       ),
-      TemplateOptionColumn(header: 'transportRequired', values: const ['NO', 'YES'], definedName: 'O_YN'),
+      TemplateOptionColumn(header: 'transportRequired', values: transportOptions, definedName: 'O_YN'),
       TemplateOptionColumn(header: 'vehicle', values: buses, definedName: 'O_B'),
       TemplateOptionColumn(header: 'driver', values: drivers, definedName: 'O_D'),
       TemplateOptionColumn(header: 'route', values: routes, definedName: 'O_R'),

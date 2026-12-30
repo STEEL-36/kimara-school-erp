@@ -1,5 +1,8 @@
 import 'package:school_erp_server/src/models/institution.dart';
+import 'package:school_erp_server/src/models/school_structure.dart';
 import 'package:school_erp_server/src/models/student_document.dart';
+import 'package:school_erp_server/src/repositories/school_config_repository.dart';
+import 'package:school_erp_server/src/services/school_structure_catalog.dart';
 import 'package:school_erp_server/src/utils/tanzanian_nida.dart';
 import 'package:school_erp_server/src/models/student_registration.dart';
 import 'package:school_erp_server/src/models/student_summary.dart';
@@ -22,9 +25,11 @@ class StudentService {
   final StudentRepository _repository;
   ParentProvisioningService? _parentProvisioning;
   SchoolBrandingService? _brandingService;
+  SchoolConfigRepository? _schoolConfig;
 
   void bindParentProvisioning(ParentProvisioningService service) => _parentProvisioning = service;
   void bindBrandingService(SchoolBrandingService service) => _brandingService = service;
+  void bindSchoolConfig(SchoolConfigRepository service) => _schoolConfig = service;
 
   Future<List<StudentSummary>> listStudents({String? schoolId}) =>
       _repository.listStudents(schoolId: schoolId);
@@ -75,9 +80,16 @@ class StudentService {
       throw ArgumentError('previousSchool is required for transfer students');
     }
     _validateNidaFields(base);
+    final canonicalClass = await _validateSchoolStructureFit(
+      schoolId: base.schoolId,
+      className: base.className,
+      studentType: base.studentType,
+      transportRequired: base.transportRequired,
+    );
 
     final registration = StudentRegistration.fromJson({
       ..._normalizeNidaInJson(base.toJson()),
+      if (canonicalClass != null) 'className': canonicalClass,
       if (base.primaryContact == null || base.primaryContact!.isEmpty) 'primaryContact': 'FATHER',
       'studentStatus': 'PENDING_APPROVAL',
       'academicApprovalStatus': 'PENDING',
@@ -120,6 +132,12 @@ class StudentService {
     if (isTransfer && (base.previousSchool == null || base.previousSchool!.trim().isEmpty)) {
       throw ArgumentError('previousSchool is required for transfer students');
     }
+    final canonicalClass = await _validateSchoolStructureFit(
+      schoolId: schoolId,
+      className: base.className,
+      studentType: base.studentType,
+      transportRequired: base.transportRequired,
+    );
     _validateNidaFields(base);
 
     final nowIso = DateTime.now().toUtc().toIso8601String();
@@ -127,15 +145,17 @@ class StudentService {
     final isDayTransport = !isBoarding && base.transportRequired;
     final normalizedFees = feeCharges.isNotEmpty ? _normalizeFeeCharges(feeCharges) : const <Map<String, dynamic>>[];
 
+    final effectiveClass = canonicalClass ?? base.className;
     final inferredUnit = (body['academicUnit'] as String? ?? '').trim().isNotEmpty
         ? (body['academicUnit'] as String).trim().toUpperCase()
-        : _inferAcademicUnit(base.className);
+        : _inferAcademicUnit(effectiveClass);
     final inferredDivision = (body['division'] as String? ?? '').trim().isNotEmpty
         ? (body['division'] as String).trim().toUpperCase()
-        : _inferDivision(base.className);
+        : _inferDivision(effectiveClass);
 
     final registration = StudentRegistration.fromJson({
       ..._normalizeNidaInJson(base.toJson()),
+      'className': effectiveClass,
       'schoolId': schoolId,
       'academicUnit': inferredUnit,
       'division': inferredDivision,
@@ -180,6 +200,76 @@ class StudentService {
     final parentAccount = await _ensureParentAccount(created);
     return StudentAdmissionOutcome(student: created, parentAccount: parentAccount);
   }
+
+  Future<String?> _validateSchoolStructureFit({
+    required String schoolId,
+    required String className,
+    required String studentType,
+    required bool transportRequired,
+  }) async {
+    final config = _schoolConfig;
+    if (config == null || schoolId.isEmpty) return null;
+    SchoolStructure? structure;
+    try {
+      structure = await config.getSchoolStructure(schoolId);
+      if (structure == null) {
+        final school = await config.getSchool(schoolId);
+        if (school != null) {
+          structure = SchoolStructure.fromType(
+            id: 'cfg-$schoolId',
+            schoolId: schoolId,
+            type: school.structureType,
+            boardingEnabled: true,
+            transportEnabled: true,
+            createdAt: DateTime.now().toUtc().toIso8601String(),
+          );
+        }
+      }
+      final configuredClasses = await config.listClasses(schoolId);
+      final allowedClasses = <String>[
+        for (final c in configuredClasses)
+          if (c.isActive && c.className.trim().isNotEmpty) c.className.trim(),
+        if (configuredClasses.isEmpty && structure != null)
+          ...SchoolStructureCatalog.enabledLevelNames(structure),
+      ];
+      if (structure != null && !structure.boardingEnabled && studentType == 'BOARDING') {
+        throw ArgumentError('Boarding admission is not enabled for this school');
+      }
+      if (structure != null && !structure.transportEnabled && transportRequired) {
+        throw ArgumentError('School transport is not enabled for this school');
+      }
+      if (allowedClasses.isNotEmpty) {
+        final normTarget = _normClass(className);
+        for (final allowed in allowedClasses) {
+          if (_normClass(allowed) == normTarget) return allowed;
+        }
+        throw ArgumentError(
+          'Class "$className" does not belong to this school\'s configured level (${allowedClasses.join(', ')})',
+        );
+      }
+    } on ArgumentError {
+      rethrow;
+    } catch (_) {}
+    return null;
+  }
+
+  static String _normClass(String raw) => raw
+      .trim()
+      .toLowerCase()
+      .replaceAll('standard 1', 'standard i')
+      .replaceAll('standard 2', 'standard ii')
+      .replaceAll('standard 3', 'standard iii')
+      .replaceAll('standard 4', 'standard iv')
+      .replaceAll('standard 5', 'standard v')
+      .replaceAll('standard 6', 'standard vi')
+      .replaceAll('standard 7', 'standard vii')
+      .replaceAll('form 1', 'form i')
+      .replaceAll('form 2', 'form ii')
+      .replaceAll('form 3', 'form iii')
+      .replaceAll('form 4', 'form iv')
+      .replaceAll('form 5', 'form v')
+      .replaceAll('form 6', 'form vi')
+      .replaceAll(RegExp(r'\s+'), ' ');
 
   static String _inferAcademicUnit(String className) {
     final lower = className.toLowerCase();

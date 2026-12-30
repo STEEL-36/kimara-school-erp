@@ -817,6 +817,7 @@ class SchoolErpServer {
     _headmasterService.bindAcademics(_academicStructureService);
     _studentService.bindParentProvisioning(_parentProvisioningService);
     _studentService.bindBrandingService(_schoolBrandingService);
+    _studentService.bindSchoolConfig(_schoolConfigRepository);
     _academicStructureService.bindBranding(_schoolBrandingService, schoolId: 'sch-1');
     _headmasterService.bindBranding(_schoolBrandingService);
     _schoolDirectorService.bindBranding(_schoolBrandingService);

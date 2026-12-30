@@ -276,7 +276,22 @@ class StudentBatchService {
     );
 
     sheet.appendRow(_schema.map((c) => TextCellValue(c.key)).toList());
-    sheet.appendRow(_schema.map((c) => TextCellValue(c.sample)).toList());
+    final sampleClass = context.classes.isNotEmpty ? context.classes.first : 'Standard I';
+    final sampleUnit = context.academicUnits.isNotEmpty ? context.academicUnits.first : 'LOWER';
+    final sampleDivision = context.divisions.isNotEmpty ? context.divisions.first : 'PRIMARY';
+    final sampleType = context.studentTypes.isNotEmpty ? context.studentTypes.first : 'DAY_SCHOLAR';
+    sheet.appendRow(
+      _schema.map((c) {
+        final v = switch (c.key) {
+          'className' => sampleClass,
+          'academicUnit' => sampleUnit,
+          'division' => sampleDivision,
+          'studentType' => sampleType,
+          _ => c.sample,
+        };
+        return TextCellValue(v);
+      }).toList(),
+    );
 
     for (var i = 0; i < _schema.length; i++) {
       final col = _schema[i];
@@ -353,7 +368,7 @@ class StudentBatchService {
     }
 
     final schoolFeeStructures = await _listFeeStructures(schoolId);
-    final lookup = (_headDriver != null || _headBoarding != null || _hr != null || _catalog != null)
+    final lookup = (_schoolConfig != null || _headDriver != null || _headBoarding != null || _hr != null || _catalog != null)
         ? await BatchTemplateLookupContext.load(
             schoolId: schoolId,
             headDriver: _headDriver,
@@ -382,6 +397,34 @@ class StudentBatchService {
 
       if (lookup != null) {
         _enrichLinkedSelections(data, lookup);
+        final rawType = _normalizeStudentType(data['studentType'] ?? '');
+        if (!lookup.boardingEnabled && rawType == 'BOARDING') {
+          failed++;
+          errors.add(StudentBatchRowError(
+            row: excelRowNumber,
+            message: 'Boarding admission is not enabled for this school',
+          ));
+          continue;
+        }
+        if (!lookup.transportEnabled && _parseYesNo(data['transportRequired'] ?? '')) {
+          failed++;
+          errors.add(StudentBatchRowError(
+            row: excelRowNumber,
+            message: 'School transport is not enabled for this school',
+          ));
+          continue;
+        }
+        final resolvedClass = _matchAllowedClassName(data['className'] ?? '', lookup.classes);
+        if (resolvedClass == null) {
+          failed++;
+          errors.add(StudentBatchRowError(
+            row: excelRowNumber,
+            message:
+                'Class "${data['className'] ?? ''}" does not match this school level (${lookup.classes.join(', ')})',
+          ));
+          continue;
+        }
+        data['className'] = resolvedClass;
       }
 
       if (_normalizeStudentType(data['studentType'] ?? '') == 'DAY_SCHOLAR') {
@@ -945,11 +988,40 @@ class StudentBatchService {
     return keys.every((k) => (data[k] ?? '').trim().isEmpty);
   }
 
+  static String? _matchAllowedClassName(String rawClass, List<String> allowed) {
+    final trimmed = rawClass.trim();
+    if (trimmed.isEmpty) return null;
+    final normalized = _normalizeClassKey(trimmed);
+    for (final c in allowed) {
+      if (_normalizeClassKey(c) == normalized) return c;
+    }
+    return null;
+  }
+
+  static String _normalizeClassKey(String raw) {
+    return raw
+        .trim()
+        .toLowerCase()
+        .replaceAll('standard 1', 'standard i')
+        .replaceAll('standard 2', 'standard ii')
+        .replaceAll('standard 3', 'standard iii')
+        .replaceAll('standard 4', 'standard iv')
+        .replaceAll('standard 5', 'standard v')
+        .replaceAll('standard 6', 'standard vi')
+        .replaceAll('standard 7', 'standard vii')
+        .replaceAll('form 1', 'form i')
+        .replaceAll('form 2', 'form ii')
+        .replaceAll('form 3', 'form iii')
+        .replaceAll('form 4', 'form iv')
+        .replaceAll('form 5', 'form v')
+        .replaceAll('form 6', 'form vi')
+        .replaceAll(RegExp(r'\s+'), ' ');
+  }
+
   static bool _isExampleRow(Map<String, String> data) {
     return data['firstName'] == 'Example' &&
         data['lastName'] == 'Student' &&
-        data['middleName'] == 'Middle' &&
-        data['className'] == 'Form 1';
+        data['middleName'] == 'Middle';
   }
 
   static String _normalizeHeader(String value) =>
