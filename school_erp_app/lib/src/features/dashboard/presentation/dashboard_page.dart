@@ -16,6 +16,7 @@ import 'package:school_erp_app/src/features/subject_teacher/presentation/subject
 import 'package:school_erp_app/src/features/head_driver/presentation/head_driver_dashboard_page.dart';
 import 'package:school_erp_app/src/features/driver/presentation/driver_dashboard_page.dart';
 import 'package:school_erp_app/src/features/finance/presentation/accounts_staff_dashboard_page.dart';
+import 'package:school_erp_app/src/features/finance/presentation/finance_sod_workspace_page.dart';
 import 'package:school_erp_app/src/features/head_boarding/presentation/head_boarding_dashboard_page.dart';
 import 'package:school_erp_app/src/features/boarding_guardian/presentation/boarding_guardian_dashboard_page.dart';
 import 'package:school_erp_app/src/features/discipline_officer/presentation/discipline_officer_dashboard_page.dart';
@@ -296,6 +297,9 @@ class DashboardPage extends ConsumerWidget {
         UserRole.institutionDirector => const SchoolDirectorDashboardPage(),
         UserRole.printingOfficer => const PrintingOfficerDashboardPage(),
         UserRole.accountsStaff => const AccountsStaffDashboardPage(),
+        UserRole.cashier => const FinanceSodWorkspacePage(),
+        UserRole.procurementAccountant => const FinanceSodWorkspacePage(),
+        UserRole.chiefAccountant => const FinanceSodWorkspacePage(),
         UserRole.student => const StudentPortalPage(),
         UserRole.librarian => const EnterpriseSuitePage(initialTabIndex: 0),
         UserRole.storekeeper => const EnterpriseOperationsHubPage(initialTabIndex: 4),

@@ -9,6 +9,13 @@ class FinanceModule {
 abstract final class FinanceModules {
   static const all = [
     FinanceModule(
+      id: 'operations',
+      title: 'Accounting control center',
+      subtitle: 'Cashier, procurement, 3-way match, vouchers & reconciliations',
+      icon: Icons.verified_user_outlined,
+      route: '/finance/operations',
+    ),
+    FinanceModule(
       id: 'pending',
       title: 'Pending fee assignment',
       subtitle: 'Accept students & assign tuition installments',

@@ -73,6 +73,8 @@ class _EnterpriseSuitePageState extends ConsumerState<EnterpriseSuitePage> {
           UserRole.headmasterLower,
           UserRole.headmasterSecondary,
           UserRole.accountsStaff,
+          UserRole.procurementAccountant,
+          UserRole.chiefAccountant,
         }.contains(r));
     final canAssets = canFinance ||
         roles.any((r) => const {

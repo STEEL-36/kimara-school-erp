@@ -57,6 +57,9 @@ const dedicatedStaffRolePriority = [
   UserRole.headmasterSecondary,
   UserRole.schoolDirector,
   UserRole.printingOfficer,
+  UserRole.chiefAccountant,
+  UserRole.procurementAccountant,
+  UserRole.cashier,
   UserRole.accountsStaff,
   UserRole.hrStaff,
   UserRole.academicStaff,
@@ -253,6 +256,27 @@ const _hubByRole = {
     icon: Icons.account_balance_outlined,
     sectionLabel: 'Accounts',
   ),
+  UserRole.cashier: DedicatedRoleHub(
+    role: UserRole.cashier,
+    label: 'Cashier Desk',
+    route: '/finance/operations',
+    icon: Icons.point_of_sale_outlined,
+    sectionLabel: 'Fee Collection & Cash',
+  ),
+  UserRole.procurementAccountant: DedicatedRoleHub(
+    role: UserRole.procurementAccountant,
+    label: 'Procurement',
+    route: '/finance/operations',
+    icon: Icons.shopping_cart_outlined,
+    sectionLabel: 'Purchasing & Payables',
+  ),
+  UserRole.chiefAccountant: DedicatedRoleHub(
+    role: UserRole.chiefAccountant,
+    label: 'Chief Accountant',
+    route: '/finance/operations',
+    icon: Icons.account_balance_outlined,
+    sectionLabel: 'Approvals & Accounting',
+  ),
   UserRole.parent: DedicatedRoleHub(
     role: UserRole.parent,
     label: 'Home',
@@ -404,7 +428,34 @@ Set<String> allowedRoutesForDedicatedRole(UserRole role) {
     case UserRole.printingOfficer:
       return _routes('/printing-officer', PrintingOfficerModules.all.map((m) => m.route));
     case UserRole.accountsStaff:
-      return _routes('/finance', FinanceModules.all.map((m) => m.route));
+      return {
+        ..._routes('/finance', FinanceModules.all.map((m) => m.route)),
+        '/finance/operations',
+      };
+    case UserRole.cashier:
+      return {
+        '/dashboard',
+        '/finance/operations',
+        '/finance/invoices',
+        '/finance/payments',
+        '/finance/receipt',
+      };
+    case UserRole.procurementAccountant:
+      return {
+        '/dashboard',
+        '/finance/operations',
+        '/enterprise-suite',
+        '/enterprise-hub',
+      };
+    case UserRole.chiefAccountant:
+      return {
+        ..._routes('/finance', FinanceModules.all.map((m) => m.route)),
+        '/finance/operations',
+        '/hr/payroll',
+        '/hr/dashboard',
+        '/enterprise-suite',
+        '/enterprise-hub',
+      };
     case UserRole.academicStaff:
       return {
         '/dashboard',
@@ -561,6 +612,26 @@ List<DedicatedRoleNavLink> dedicatedRoleNavLinks(UserRole role) {
       addModuleLinks(PrintingOfficerModules.all.map((m) => (title: m.title, route: m.route, icon: m.icon)));
     case UserRole.accountsStaff:
       addModuleLinks(FinanceModules.all.map((m) => (title: m.title, route: m.route, icon: m.icon)));
+    case UserRole.cashier:
+      links.addAll(const [
+        DedicatedRoleNavLink(label: 'Cashier Desk', route: '/finance/operations', icon: Icons.point_of_sale_outlined),
+        DedicatedRoleNavLink(label: 'Fee Collection', route: '/finance/invoices', icon: Icons.payments_outlined),
+        DedicatedRoleNavLink(label: 'Record Payment', route: '/finance/payments', icon: Icons.receipt_long_outlined),
+      ]);
+    case UserRole.procurementAccountant:
+      links.addAll(const [
+        DedicatedRoleNavLink(label: 'Procurement Desk', route: '/finance/operations', icon: Icons.shopping_cart_outlined),
+        DedicatedRoleNavLink(label: 'Assets & POs', route: '/enterprise-suite', icon: Icons.inventory_2_outlined),
+        DedicatedRoleNavLink(label: 'Central Store', route: '/enterprise-hub', icon: Icons.store_outlined),
+      ]);
+    case UserRole.chiefAccountant:
+      links.addAll(const [
+        DedicatedRoleNavLink(label: 'Chief Control Desk', route: '/finance/operations', icon: Icons.verified_user_outlined),
+        DedicatedRoleNavLink(label: 'Billing & Fees', route: '/finance', icon: Icons.category_outlined),
+        DedicatedRoleNavLink(label: 'General Ledger', route: '/finance/journal', icon: Icons.account_balance_outlined),
+        DedicatedRoleNavLink(label: 'Payroll & Statutory', route: '/hr/payroll', icon: Icons.payments_outlined),
+        DedicatedRoleNavLink(label: 'Financial Reports', route: '/reports', icon: Icons.assessment_outlined),
+      ]);
     case UserRole.parent:
       addModuleLinks(ParentModules.all.map((m) => (title: m.title, route: m.route, icon: m.icon)));
     case UserRole.student:

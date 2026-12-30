@@ -48,7 +48,10 @@ class SchoolUserManagementService {
 
   static const assignableRoles = [
     ('hrStaff', 'HR officer'),
-    ('accountsStaff', 'Accounts / Finance'),
+    ('cashier', 'Cashier'),
+    ('procurementAccountant', 'Procurement Accountant'),
+    ('chiefAccountant', 'Chief Accountant'),
+    ('accountsStaff', 'Accounts / Finance (Legacy)'),
     ('headmaster', 'Headmaster'),
     ('headmasterLower', 'Headmaster (Lower)'),
     ('headmasterSecondary', 'Headmaster (Secondary)'),
@@ -613,7 +616,10 @@ class SchoolUserManagementService {
   }
 
   Department? _departmentForRole(List<Department> depts, String roleCode) {
-    if (roleCode == ErpRole.accountsStaff.name) {
+    if (roleCode == ErpRole.accountsStaff.name ||
+        roleCode == ErpRole.cashier.name ||
+        roleCode == ErpRole.procurementAccountant.name ||
+        roleCode == ErpRole.chiefAccountant.name) {
       return depts.where((d) {
         final code = d.code.toUpperCase();
         final name = d.name.toLowerCase();

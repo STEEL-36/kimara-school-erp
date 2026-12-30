@@ -47,6 +47,7 @@ class EnterpriseCompleteRoutes {
         path.startsWith('/api/v1/accounting/statements') ||
         path.startsWith('/api/v1/accounting/assets/depreciate') ||
         path.startsWith('/api/v1/accounting/bank-reconcile') ||
+        path.startsWith('/api/v1/accounting/petty-cash') ||
         path.startsWith('/api/v1/accounting/statutory-returns') ||
         path.startsWith('/api/v1/hr/staff-leave') ||
         path.startsWith('/api/v1/student-portal/') ||
@@ -379,54 +380,129 @@ class EnterpriseCompleteRoutes {
         return true;
       }
 
-      // ── 9. Financial Statements, Budgets, Depreciation & Tax Returns ──────
+      // ── 9. Financial Statements, Budgets, Depreciation, Petty Cash & Tax ─
       if (path == '/api/v1/accounting/budgets' && method == 'GET') {
-        if (!rbac.canAccessFinance(role)) {
-          writeJson(request.response, HttpStatus.forbidden, {'error': 'Finance role required'});
+        if (!rbac.canViewAccountingReports(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/Leadership role required'});
           return true;
         }
         writeJson(request.response, HttpStatus.ok, {'items': await service.listBudgets(schoolId)});
         return true;
       }
       if (path == '/api/v1/accounting/budgets' && method == 'POST') {
-        if (!rbac.canManageFinance(role)) {
-          writeJson(request.response, HttpStatus.forbidden, {'error': 'Finance manager role required'});
+        if (!rbac.canManageAccountingLedgerAndReconciliation(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant role required'});
           return true;
         }
         writeJson(request.response, HttpStatus.created, await service.upsertBudget(schoolId, await _readBody(request)));
         return true;
       }
       if (path == '/api/v1/accounting/statements' && method == 'GET') {
-        if (!rbac.canAccessFinance(role)) {
-          writeJson(request.response, HttpStatus.forbidden, {'error': 'Finance role required'});
+        if (!rbac.canViewAccountingReports(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/Leadership role required'});
           return true;
         }
         writeJson(request.response, HttpStatus.ok, await service.computeFinancialStatements(schoolId));
         return true;
       }
       if (path == '/api/v1/accounting/assets/depreciate' && method == 'POST') {
-        if (!rbac.canManageFinance(role)) {
-          writeJson(request.response, HttpStatus.forbidden, {'error': 'Finance manager role required'});
+        if (!rbac.canManageAccountingLedgerAndReconciliation(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant role required'});
           return true;
         }
         writeJson(request.response, HttpStatus.ok, await service.runMonthlyAssetDepreciation(schoolId, actorId));
         return true;
       }
-      if (path == '/api/v1/accounting/bank-reconcile' && method == 'POST') {
-        if (!rbac.canManageFinance(role)) {
-          writeJson(request.response, HttpStatus.forbidden, {'error': 'Finance manager role required'});
+      if (path == '/api/v1/accounting/bank-reconcile' && method == 'GET') {
+        if (!rbac.canViewAccountingReports(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/Leadership role required'});
           return true;
         }
         writeJson(
           request.response,
           HttpStatus.ok,
-          await service.reconcileBankStatement(schoolId, await _readBody(request)),
+          {'items': await service.listBankReconciliations(schoolId)},
+        );
+        return true;
+      }
+      if (path == '/api/v1/accounting/bank-reconcile' && method == 'POST') {
+        if (!rbac.canManageAccountingLedgerAndReconciliation(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant role required to reconcile accounts'});
+          return true;
+        }
+        writeJson(
+          request.response,
+          HttpStatus.ok,
+          await service.reconcileBankStatement(schoolId, await _readBody(request), actorId: actorId),
+        );
+        return true;
+      }
+      if (path == '/api/v1/accounting/petty-cash' && method == 'GET') {
+        if (!rbac.canDisbursePettyCash(role) && !rbac.canApprovePettyCash(role) && !rbac.canManageProcurement(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Accounting/Cashier role required'});
+          return true;
+        }
+        writeJson(
+          request.response,
+          HttpStatus.ok,
+          {'items': await service.listPettyCashVouchers(schoolId)},
+        );
+        return true;
+      }
+      if (path == '/api/v1/accounting/petty-cash' && method == 'POST') {
+        if (!rbac.canAccessFinance(role) || role == ErpRole.parent) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Staff/Finance role required to request petty cash voucher'});
+          return true;
+        }
+        writeJson(
+          request.response,
+          HttpStatus.created,
+          await service.createPettyCashVoucher(schoolId, actorId, await _readBody(request)),
+        );
+        return true;
+      }
+      final pcDecideMatch = RegExp(r'^/api/v1/accounting/petty-cash/([^/]+)/decide$').firstMatch(path);
+      if (pcDecideMatch != null && method == 'POST') {
+        if (!rbac.canApprovePettyCash(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/Headmaster role required to approve petty cash'});
+          return true;
+        }
+        final data = await _readBody(request);
+        writeJson(
+          request.response,
+          HttpStatus.ok,
+          await service.decidePettyCashVoucher(
+            schoolId,
+            pcDecideMatch.group(1)!,
+            actorId,
+            approve: data['approve'] == true,
+            reason: data['reason']?.toString(),
+          ),
+        );
+        return true;
+      }
+      final pcDisburseMatch = RegExp(r'^/api/v1/accounting/petty-cash/([^/]+)/disburse$').firstMatch(path);
+      if (pcDisburseMatch != null && method == 'POST') {
+        if (!rbac.canDisbursePettyCash(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Cashier role required to disburse petty cash'});
+          return true;
+        }
+        final data = await _readBody(request);
+        writeJson(
+          request.response,
+          HttpStatus.ok,
+          await service.disbursePettyCashVoucher(
+            schoolId,
+            pcDisburseMatch.group(1)!,
+            actorId,
+            receiptReference: data['receiptReference']?.toString(),
+          ),
         );
         return true;
       }
       if (path == '/api/v1/accounting/statutory-returns' && method == 'GET') {
-        if (!rbac.canAccessFinance(role) && !rbac.canAccessHr(role)) {
-          writeJson(request.response, HttpStatus.forbidden, {'error': 'Finance/HR role required'});
+        if (!rbac.canProcessPayroll(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/HR payroll role required'});
           return true;
         }
         final fmt = request.uri.queryParameters['format'] ?? 'json';

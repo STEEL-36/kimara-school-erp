@@ -12,6 +12,7 @@ class HrPermissions {
       role == ErpRole.superAdmin ||
       role == ErpRole.hrStaff ||
       role == ErpRole.accountsStaff ||
+      role == ErpRole.chiefAccountant ||
       role == ErpRole.schoolSecretary;
 
   bool canAssignStaffProfiles(ErpRole role) =>

@@ -28,6 +28,10 @@ class EnterpriseSuiteService {
   final List<Map<String, dynamic>> _smartcardEvents = [];
   final List<Map<String, dynamic>> _gpsPings = [];
   final List<Map<String, dynamic>> _procurementOrders = [];
+  final List<Map<String, dynamic>> _vendors = [];
+  final List<Map<String, dynamic>> _grns = [];
+  final List<Map<String, dynamic>> _supplierInvoices = [];
+  final List<Map<String, dynamic>> _paymentVouchers = [];
   final List<Map<String, dynamic>> _assets = [];
   final List<Map<String, dynamic>> _glEntries = [];
   int _seq = 0;
@@ -1080,6 +1084,77 @@ class EnterpriseSuiteService {
 
   // ── Procurement, Assets & General Ledger ──────────────────────────────────
 
+  Future<List<Map<String, dynamic>>> listVendors(String schoolId) async {
+    if (_db != null) {
+      final res = await _db.execute(
+        'SELECT * FROM vendors WHERE school_id = :schoolId ORDER BY name ASC',
+        {'schoolId': schoolId},
+      );
+      return res.rows.map((r) => _normalizeMap(r.assoc())).toList();
+    }
+    return _vendors.where((v) => v['schoolId'] == schoolId).toList();
+  }
+
+  Future<Map<String, dynamic>> upsertVendor(String schoolId, String actorId, Map<String, dynamic> body) async {
+    final name = '${body['name'] ?? ''}'.trim();
+    if (name.isEmpty) throw ArgumentError('Vendor name is required');
+    final id = ('${body['id'] ?? ''}').trim().isNotEmpty ? '${body['id']}' : _nextId('vnd');
+    final code = ('${body['vendorCode'] ?? ''}').trim().isNotEmpty
+        ? '${body['vendorCode']}'
+        : 'VND-${1000 + _seq}';
+    final record = {
+      'id': id,
+      'schoolId': schoolId,
+      'vendorCode': code,
+      'name': name,
+      'tinNumber': '${body['tinNumber'] ?? ''}',
+      'vrnNumber': '${body['vrnNumber'] ?? ''}',
+      'contactPerson': '${body['contactPerson'] ?? ''}',
+      'phone': '${body['phone'] ?? ''}',
+      'email': '${body['email'] ?? ''}',
+      'bankName': '${body['bankName'] ?? ''}',
+      'bankAccount': '${body['bankAccount'] ?? ''}',
+      'category': '${body['category'] ?? 'GENERAL'}',
+      'isActive': body['isActive'] ?? true,
+      'createdBy': actorId,
+    };
+    if (_db != null) {
+      await _db.execute(
+        '''
+        INSERT INTO vendors
+          (id, school_id, vendor_code, name, tin_number, vrn_number, contact_person, phone, email, bank_name, bank_account, category, is_active, created_by)
+        VALUES
+          (:id, :schoolId, :code, :name, :tin, :vrn, :contact, :phone, :email, :bankName, :bankAccount, :category, :active, :actor)
+        ON DUPLICATE KEY UPDATE
+          name = VALUES(name), tin_number = VALUES(tin_number), vrn_number = VALUES(vrn_number),
+          contact_person = VALUES(contact_person), phone = VALUES(phone), email = VALUES(email),
+          bank_name = VALUES(bank_name), bank_account = VALUES(bank_account),
+          category = VALUES(category), is_active = VALUES(is_active)
+        ''',
+        {
+          'id': id,
+          'schoolId': schoolId,
+          'code': code,
+          'name': name,
+          'tin': record['tinNumber'],
+          'vrn': record['vrnNumber'],
+          'contact': record['contactPerson'],
+          'phone': record['phone'],
+          'email': record['email'],
+          'bankName': record['bankName'],
+          'bankAccount': record['bankAccount'],
+          'category': record['category'],
+          'active': (record['isActive'] == true) ? 1 : 0,
+          'actor': actorId,
+        },
+      );
+    } else {
+      _vendors.removeWhere((v) => v['id'] == id && v['schoolId'] == schoolId);
+      _vendors.add(record);
+    }
+    return record;
+  }
+
   Future<Map<String, dynamic>> createPurchaseOrder(String schoolId, String actorId, Map<String, dynamic> body) async {
     final items = (body['items'] as List<dynamic>? ?? const []).whereType<Map>().toList();
     final computedTotal = items.fold<double>(
@@ -1087,37 +1162,125 @@ class EnterpriseSuiteService {
       (sum, item) => sum + (((item['qty'] as num?) ?? 1) * ((item['unitCostTzs'] as num?) ?? 0)).toDouble(),
     );
     final total = ((body['totalTzs'] as num?)?.toDouble()) ?? computedTotal;
+    final submitNow = body['submitNow'] == true;
+    final status = submitNow
+        ? 'SUBMITTED'
+        : ('${body['status'] ?? 'DRAFT'}'.toUpperCase() == 'PENDING_APPROVAL' ? 'SUBMITTED' : 'DRAFT');
     final record = {
       'id': _nextId('po'),
       'schoolId': schoolId,
+      'vendorId': body['vendorId']?.toString(),
       'vendorName': '${body['vendorName'] ?? ''}',
       'department': '${body['department'] ?? 'General'}',
       'items': items,
       'totalTzs': total,
-      'status': '${body['status'] ?? 'PENDING_APPROVAL'}',
+      'status': status,
       'createdBy': actorId,
+      if (status == 'SUBMITTED') 'submittedBy': actorId,
+      if (status == 'SUBMITTED') 'submittedAt': DateTime.now().toUtc().toIso8601String(),
     };
     if (_db != null) {
       await _db.execute(
         '''
-        INSERT INTO procurement_orders (id, school_id, vendor_name, department, items_json, total_tzs, status, created_by)
-        VALUES (:id, :schoolId, :vendor, :dept, :items, :total, :status, :actor)
+        INSERT INTO procurement_orders
+          (id, school_id, vendor_id, vendor_name, department, items_json, total_tzs, status, created_by, submitted_by, submitted_at)
+        VALUES
+          (:id, :schoolId, :vendorId, :vendor, :dept, :items, :total, :status, :actor, :submittedBy, ${status == 'SUBMITTED' ? 'NOW()' : 'NULL'})
         ''',
         {
           'id': record['id'],
           'schoolId': schoolId,
+          'vendorId': record['vendorId'],
           'vendor': record['vendorName'],
           'dept': record['department'],
           'items': jsonEncode(items),
           'total': total,
           'status': record['status'],
           'actor': actorId,
+          'submittedBy': status == 'SUBMITTED' ? actorId : null,
         },
       );
     } else {
       _procurementOrders.add(record);
     }
     return record;
+  }
+
+  Future<Map<String, dynamic>> submitPurchaseOrder(String schoolId, String poId, String actorId) async {
+    final orders = await listPurchaseOrders(schoolId);
+    final po = orders.where((p) => p['id'] == poId).firstOrNull;
+    if (po == null) throw StateError('Purchase Order not found');
+    final status = '${po['status'] ?? 'DRAFT'}';
+    if (status != 'DRAFT' && status != 'REJECTED') {
+      throw StateError('Only DRAFT or REJECTED Purchase Orders can be submitted');
+    }
+    if (_db != null) {
+      await _db.execute(
+        '''
+        UPDATE procurement_orders
+        SET status = 'SUBMITTED', submitted_by = :actor, submitted_at = NOW(), rejected_reason = NULL
+        WHERE id = :id AND school_id = :schoolId
+        ''',
+        {'id': poId, 'schoolId': schoolId, 'actor': actorId},
+      );
+      return {...po, 'status': 'SUBMITTED', 'submittedBy': actorId};
+    }
+    final idx = _procurementOrders.indexWhere((p) => p['id'] == poId && p['schoolId'] == schoolId);
+    final updated = {..._procurementOrders[idx], 'status': 'SUBMITTED', 'submittedBy': actorId, 'rejectedReason': null};
+    _procurementOrders[idx] = updated;
+    return updated;
+  }
+
+  Future<Map<String, dynamic>> decidePurchaseOrder(
+    String schoolId,
+    String poId,
+    String actorId, {
+    required bool approve,
+    String? reason,
+  }) async {
+    final orders = await listPurchaseOrders(schoolId);
+    final po = orders.where((p) => p['id'] == poId).firstOrNull;
+    if (po == null) throw StateError('Purchase Order not found');
+    if (po['createdBy'] == actorId || po['submittedBy'] == actorId) {
+      throw StateError('Segregation of Duties violation: PO creator/submitter cannot approve own PO');
+    }
+    final status = '${po['status'] ?? ''}';
+    if (status != 'SUBMITTED' && status != 'PENDING_APPROVAL') {
+      throw StateError('Purchase Order must be SUBMITTED before approval/rejection');
+    }
+    final nextStatus = approve ? 'APPROVED' : 'REJECTED';
+    if (_db != null) {
+      await _db.execute(
+        '''
+        UPDATE procurement_orders
+        SET status = :status, approved_by = :actor, approved_at = NOW(), rejected_reason = :reason
+        WHERE id = :id AND school_id = :schoolId
+        ''',
+        {
+          'id': poId,
+          'schoolId': schoolId,
+          'status': nextStatus,
+          'actor': actorId,
+          'reason': approve ? null : (reason ?? 'Rejected by approver'),
+        },
+      );
+      return {
+        ...po,
+        'status': nextStatus,
+        'approvedBy': actorId,
+        if (!approve) 'rejectedReason': reason ?? 'Rejected by approver',
+      };
+    }
+    final idx = _procurementOrders.indexWhere((p) => p['id'] == poId && p['schoolId'] == schoolId);
+    final updated = {
+      ..._procurementOrders[idx],
+      'status': nextStatus,
+      'approvedBy': actorId,
+      'approvedAt': DateTime.now().toUtc().toIso8601String(),
+      if (!approve) 'rejectedReason': reason ?? 'Rejected by approver',
+    };
+    _procurementOrders[idx] = updated;
+    return updated;
   }
 
   Future<List<Map<String, dynamic>>> listPurchaseOrders(String schoolId) async {
@@ -1129,6 +1292,367 @@ class EnterpriseSuiteService {
       return res.rows.map((r) => _normalizeMap(r.assoc())).toList();
     }
     return _procurementOrders.where((p) => p['schoolId'] == schoolId).toList();
+  }
+
+  Future<List<Map<String, dynamic>>> listGrns(String schoolId) async {
+    if (_db != null) {
+      final res = await _db.execute(
+        'SELECT * FROM goods_received_notes WHERE school_id = :schoolId ORDER BY received_at DESC',
+        {'schoolId': schoolId},
+      );
+      return res.rows.map((r) => _normalizeMap(r.assoc())).toList();
+    }
+    return _grns.where((g) => g['schoolId'] == schoolId).toList();
+  }
+
+  Future<Map<String, dynamic>> createGrn(String schoolId, String actorId, Map<String, dynamic> body) async {
+    final poId = '${body['poId'] ?? ''}'.trim();
+    if (poId.isEmpty) throw ArgumentError('poId is required for a Goods Received Note');
+    final orders = await listPurchaseOrders(schoolId);
+    final po = orders.where((p) => p['id'] == poId).firstOrNull;
+    if (po == null) throw StateError('Purchase Order not found');
+    if (po['status'] != 'APPROVED') {
+      throw StateError('Purchase Order must be APPROVED before recording Goods Received Note');
+    }
+    final items = (body['items'] as List<dynamic>? ?? const []).whereType<Map>().toList();
+    final computedTotal = items.fold<double>(
+      0,
+      (sum, item) => sum + (((item['qtyReceived'] ?? item['qty'] ?? 1) as num) * ((item['unitCostTzs'] as num?) ?? 0)).toDouble(),
+    );
+    final total = ((body['totalReceivedTzs'] as num?)?.toDouble()) ??
+        (computedTotal > 0 ? computedTotal : ((po['totalTzs'] as num?) ?? 0).toDouble());
+    final record = {
+      'id': _nextId('grn'),
+      'schoolId': schoolId,
+      'grnNumber': '${body['grnNumber'] ?? 'GRN-${1000 + _seq}'}',
+      'poId': poId,
+      'vendorId': po['vendorId'],
+      'vendorName': '${body['vendorName'] ?? po['vendorName'] ?? ''}',
+      'receivedBy': actorId,
+      'deliveryNoteRef': '${body['deliveryNoteRef'] ?? ''}',
+      'items': items,
+      'totalReceivedTzs': total,
+      'notes': '${body['notes'] ?? ''}',
+      'receivedAt': DateTime.now().toUtc().toIso8601String(),
+    };
+    if (_db != null) {
+      await _db.execute(
+        '''
+        INSERT INTO goods_received_notes
+          (id, school_id, grn_number, po_id, vendor_id, vendor_name, received_by, delivery_note_ref, items_json, total_received_tzs, notes)
+        VALUES
+          (:id, :schoolId, :num, :poId, :vendorId, :vendorName, :actor, :dn, :items, :total, :notes)
+        ''',
+        {
+          'id': record['id'],
+          'schoolId': schoolId,
+          'num': record['grnNumber'],
+          'poId': poId,
+          'vendorId': record['vendorId'],
+          'vendorName': record['vendorName'],
+          'actor': actorId,
+          'dn': record['deliveryNoteRef'],
+          'items': jsonEncode(items),
+          'total': total,
+          'notes': record['notes'],
+        },
+      );
+    } else {
+      _grns.add(record);
+    }
+    return record;
+  }
+
+  Future<List<Map<String, dynamic>>> listSupplierInvoices(String schoolId) async {
+    if (_db != null) {
+      final res = await _db.execute(
+        'SELECT * FROM supplier_invoices WHERE school_id = :schoolId ORDER BY created_at DESC',
+        {'schoolId': schoolId},
+      );
+      return res.rows.map((r) => _normalizeMap(r.assoc())).toList();
+    }
+    return _supplierInvoices.where((i) => i['schoolId'] == schoolId).toList();
+  }
+
+  Future<Map<String, dynamic>> recordSupplierInvoice(String schoolId, String actorId, Map<String, dynamic> body) async {
+    final invoiceNumber = '${body['invoiceNumber'] ?? ''}'.trim();
+    if (invoiceNumber.isEmpty) throw ArgumentError('invoiceNumber is required');
+    final poId = '${body['poId'] ?? ''}'.trim();
+    final grnId = '${body['grnId'] ?? ''}'.trim();
+    final amount = ((body['amountTzs'] as num?) ?? 0).toDouble();
+    final tax = ((body['taxTzs'] as num?) ?? 0).toDouble();
+    if (amount <= 0) throw ArgumentError('amountTzs must be positive');
+
+    String matchStatus = 'PO_EXEMPT';
+    String matchNotes = 'Utility/direct bill without PO';
+    var vendorName = '${body['vendorName'] ?? ''}'.trim();
+    String? vendorId = body['vendorId']?.toString();
+
+    if (poId.isNotEmpty) {
+      final orders = await listPurchaseOrders(schoolId);
+      final po = orders.where((p) => p['id'] == poId).firstOrNull;
+      if (po == null) {
+        matchStatus = 'MISMATCH';
+        matchNotes = 'Referenced PO not found';
+      } else {
+        if (vendorName.isEmpty) vendorName = '${po['vendorName'] ?? ''}';
+        vendorId ??= po['vendorId']?.toString();
+        final grns = await listGrns(schoolId);
+        final grn = grnId.isNotEmpty
+            ? grns.where((g) => g['id'] == grnId && g['poId'] == poId).firstOrNull
+            : grns.where((g) => g['poId'] == poId).firstOrNull;
+        if (po['status'] != 'APPROVED') {
+          matchStatus = 'MISMATCH';
+          matchNotes = 'PO is not APPROVED (${po['status']})';
+        } else if (grn == null) {
+          matchStatus = 'MISSING_GRN';
+          matchNotes = 'No Goods Received Note found for PO $poId';
+        } else {
+          final poTotal = ((po['totalTzs'] as num?) ?? 0).toDouble();
+          final grnTotal = ((grn['totalReceivedTzs'] as num?) ?? 0).toDouble();
+          if ((poTotal - amount).abs() <= 1.0 && (grnTotal - amount).abs() <= 1.0) {
+            matchStatus = 'MATCHED';
+            matchNotes = '3-way match verified (PO=${poTotal.toStringAsFixed(0)}, GRN=${grnTotal.toStringAsFixed(0)}, INV=${amount.toStringAsFixed(0)})';
+          } else {
+            matchStatus = 'VARIANCE';
+            matchNotes = '3-way amount variance: PO=${poTotal.toStringAsFixed(0)}, GRN=${grnTotal.toStringAsFixed(0)}, INV=${amount.toStringAsFixed(0)}';
+          }
+        }
+      }
+    }
+
+    final record = {
+      'id': _nextId('sinv'),
+      'schoolId': schoolId,
+      'invoiceNumber': invoiceNumber,
+      'poId': poId.isEmpty ? null : poId,
+      'grnId': grnId.isEmpty ? null : grnId,
+      'vendorId': vendorId,
+      'vendorName': vendorName,
+      'amountTzs': amount,
+      'taxTzs': tax,
+      'dueDate': body['dueDate']?.toString(),
+      'threeWayMatchStatus': matchStatus,
+      'matchNotes': matchNotes,
+      'status': 'RECORDED',
+      'recordedBy': actorId,
+    };
+    if (_db != null) {
+      await _db.execute(
+        '''
+        INSERT INTO supplier_invoices
+          (id, school_id, invoice_number, po_id, grn_id, vendor_id, vendor_name, amount_tzs, tax_tzs, due_date, three_way_match_status, match_notes, status, recorded_by)
+        VALUES
+          (:id, :schoolId, :num, :poId, :grnId, :vendorId, :vendorName, :amt, :tax, :due, :matchStatus, :matchNotes, 'RECORDED', :actor)
+        ''',
+        {
+          'id': record['id'],
+          'schoolId': schoolId,
+          'num': invoiceNumber,
+          'poId': record['poId'],
+          'grnId': record['grnId'],
+          'vendorId': vendorId,
+          'vendorName': vendorName,
+          'amt': amount,
+          'tax': tax,
+          'due': record['dueDate'],
+          'matchStatus': matchStatus,
+          'matchNotes': matchNotes,
+          'actor': actorId,
+        },
+      );
+    } else {
+      _supplierInvoices.add(record);
+    }
+    return record;
+  }
+
+  Future<List<Map<String, dynamic>>> listPaymentVouchers(String schoolId) async {
+    if (_db != null) {
+      final res = await _db.execute(
+        'SELECT * FROM payment_vouchers WHERE school_id = :schoolId ORDER BY prepared_at DESC',
+        {'schoolId': schoolId},
+      );
+      return res.rows.map((r) => _normalizeMap(r.assoc())).toList();
+    }
+    return _paymentVouchers.where((v) => v['schoolId'] == schoolId).toList();
+  }
+
+  Future<Map<String, dynamic>> createPaymentVoucher(String schoolId, String actorId, Map<String, dynamic> body) async {
+    final supplierInvoiceId = '${body['supplierInvoiceId'] ?? ''}'.trim();
+    var payeeName = '${body['payeeName'] ?? ''}'.trim();
+    var amount = ((body['amountTzs'] as num?) ?? 0).toDouble();
+    var poId = body['poId']?.toString();
+    var grnId = body['grnId']?.toString();
+
+    if (supplierInvoiceId.isNotEmpty) {
+      final invs = await listSupplierInvoices(schoolId);
+      final inv = invs.where((i) => i['id'] == supplierInvoiceId).firstOrNull;
+      if (inv == null) throw StateError('Supplier invoice not found');
+      final match = '${inv['threeWayMatchStatus'] ?? ''}';
+      if (match != 'MATCHED' && match != 'PO_EXEMPT') {
+        throw StateError('Payment Voucher blocked: supplier invoice failed 3-way match ($match)');
+      }
+      if (payeeName.isEmpty) payeeName = '${inv['vendorName'] ?? ''}';
+      if (amount <= 0) amount = ((inv['amountTzs'] as num?) ?? 0).toDouble();
+      poId ??= inv['poId']?.toString();
+      grnId ??= inv['grnId']?.toString();
+    }
+    if (payeeName.isEmpty || amount <= 0) {
+      throw ArgumentError('payeeName and positive amountTzs are required');
+    }
+    final status = body['submitNow'] == false ? 'DRAFT' : 'SUBMITTED';
+    final record = {
+      'id': _nextId('pv'),
+      'schoolId': schoolId,
+      'voucherNumber': '${body['voucherNumber'] ?? 'PV-${1000 + _seq}'}',
+      'supplierInvoiceId': supplierInvoiceId.isEmpty ? null : supplierInvoiceId,
+      'poId': poId,
+      'grnId': grnId,
+      'payeeName': payeeName,
+      'amountTzs': amount,
+      'paymentMethod': '${body['paymentMethod'] ?? 'BANK_TRANSFER'}'.toUpperCase(),
+      'expenseAccountCode': '${body['expenseAccountCode'] ?? '5200'}',
+      'description': '${body['description'] ?? 'Supplier payment'}',
+      'status': status,
+      'preparedBy': actorId,
+      'preparedAt': DateTime.now().toUtc().toIso8601String(),
+    };
+    if (_db != null) {
+      await _db.execute(
+        '''
+        INSERT INTO payment_vouchers
+          (id, school_id, voucher_number, supplier_invoice_id, po_id, grn_id, payee_name, amount_tzs, payment_method, expense_account_code, description, status, prepared_by)
+        VALUES
+          (:id, :schoolId, :num, :sinv, :poId, :grnId, :payee, :amt, :method, :acct, :desc, :status, :actor)
+        ''',
+        {
+          'id': record['id'],
+          'schoolId': schoolId,
+          'num': record['voucherNumber'],
+          'sinv': record['supplierInvoiceId'],
+          'poId': poId,
+          'grnId': grnId,
+          'payee': payeeName,
+          'amt': amount,
+          'method': record['paymentMethod'],
+          'acct': record['expenseAccountCode'],
+          'desc': record['description'],
+          'status': status,
+          'actor': actorId,
+        },
+      );
+    } else {
+      _paymentVouchers.add(record);
+    }
+    return record;
+  }
+
+  Future<Map<String, dynamic>> decidePaymentVoucher(
+    String schoolId,
+    String voucherId,
+    String actorId, {
+    required bool approve,
+    String? reason,
+  }) async {
+    final vouchers = await listPaymentVouchers(schoolId);
+    final voucher = vouchers.where((v) => v['id'] == voucherId).firstOrNull;
+    if (voucher == null) throw StateError('Payment Voucher not found');
+    if (voucher['preparedBy'] == actorId) {
+      throw StateError('Segregation of Duties violation: preparer cannot approve own payment voucher');
+    }
+    if (voucher['status'] != 'SUBMITTED' && voucher['status'] != 'DRAFT') {
+      throw StateError('Only SUBMITTED/DRAFT payment vouchers can be decided');
+    }
+    final nextStatus = approve ? 'APPROVED' : 'REJECTED';
+    if (_db != null) {
+      await _db.execute(
+        '''
+        UPDATE payment_vouchers
+        SET status = :status, approved_by = :actor, approved_at = NOW(), rejected_reason = :reason
+        WHERE id = :id AND school_id = :schoolId
+        ''',
+        {
+          'id': voucherId,
+          'schoolId': schoolId,
+          'status': nextStatus,
+          'actor': actorId,
+          'reason': approve ? null : (reason ?? 'Rejected'),
+        },
+      );
+      return {
+        ...voucher,
+        'status': nextStatus,
+        'approvedBy': actorId,
+        if (!approve) 'rejectedReason': reason ?? 'Rejected',
+      };
+    }
+    final idx = _paymentVouchers.indexWhere((v) => v['id'] == voucherId && v['schoolId'] == schoolId);
+    final updated = {
+      ..._paymentVouchers[idx],
+      'status': nextStatus,
+      'approvedBy': actorId,
+      'approvedAt': DateTime.now().toUtc().toIso8601String(),
+      if (!approve) 'rejectedReason': reason ?? 'Rejected',
+    };
+    _paymentVouchers[idx] = updated;
+    return updated;
+  }
+
+  Future<Map<String, dynamic>> markPaymentVoucherPaid(
+    String schoolId,
+    String voucherId,
+    String actorId, {
+    String? payoutReference,
+  }) async {
+    final vouchers = await listPaymentVouchers(schoolId);
+    final voucher = vouchers.where((v) => v['id'] == voucherId).firstOrNull;
+    if (voucher == null) throw StateError('Payment Voucher not found');
+    if (voucher['status'] != 'APPROVED') {
+      throw StateError('Payment Voucher must be APPROVED before payout authorization');
+    }
+    if (voucher['preparedBy'] == actorId) {
+      throw StateError('Segregation of Duties violation: preparer cannot authorize payout');
+    }
+    final amount = ((voucher['amountTzs'] as num?) ?? 0).toDouble();
+    final method = '${voucher['paymentMethod'] ?? 'BANK_TRANSFER'}';
+    final creditAccount = method.contains('MOBILE') ? '1110' : '1100';
+    final expenseAccount = '${voucher['expenseAccountCode'] ?? '5200'}';
+    final ref = (payoutReference ?? '').trim().isNotEmpty
+        ? payoutReference!.trim()
+        : 'PAYOUT-${voucher['voucherNumber'] ?? voucherId}';
+
+    final gl = await postGlJournalEntry(schoolId, actorId, {
+      'reference': ref,
+      'description': 'Voucher Payout ${voucher['voucherNumber']} - ${voucher['payeeName']}',
+      'lines': [
+        {'accountCode': expenseAccount, 'debit': amount, 'credit': 0},
+        {'accountCode': creditAccount, 'debit': 0, 'credit': amount},
+      ],
+    });
+
+    if (_db != null) {
+      await _db.execute(
+        '''
+        UPDATE payment_vouchers
+        SET status = 'PAID', paid_by = :actor, paid_at = NOW(), payout_reference = :ref
+        WHERE id = :id AND school_id = :schoolId
+        ''',
+        {'id': voucherId, 'schoolId': schoolId, 'actor': actorId, 'ref': ref},
+      );
+      return {...voucher, 'status': 'PAID', 'paidBy': actorId, 'payoutReference': ref, 'journalEntry': gl};
+    }
+    final idx = _paymentVouchers.indexWhere((v) => v['id'] == voucherId && v['schoolId'] == schoolId);
+    final updated = {
+      ..._paymentVouchers[idx],
+      'status': 'PAID',
+      'paidBy': actorId,
+      'paidAt': DateTime.now().toUtc().toIso8601String(),
+      'payoutReference': ref,
+      'journalEntry': gl,
+    };
+    _paymentVouchers[idx] = updated;
+    return updated;
   }
 
   Future<Map<String, dynamic>> registerAsset(String schoolId, Map<String, dynamic> body) async {
@@ -1271,7 +1795,43 @@ class EnterpriseSuiteService {
       'route_id': 'routeId',
       'speed_kmh': 'speedKmh',
       'recorded_at': 'recordedAt',
+      'vendor_id': 'vendorId',
+      'vendor_code': 'vendorCode',
       'vendor_name': 'vendorName',
+      'tin_number': 'tinNumber',
+      'vrn_number': 'vrnNumber',
+      'contact_person': 'contactPerson',
+      'bank_name': 'bankName',
+      'bank_account': 'bankAccount',
+      'is_active': 'isActive',
+      'created_by': 'createdBy',
+      'submitted_by': 'submittedBy',
+      'submitted_at': 'submittedAt',
+      'approved_by': 'approvedBy',
+      'approved_at': 'approvedAt',
+      'rejected_reason': 'rejectedReason',
+      'grn_number': 'grnNumber',
+      'po_id': 'poId',
+      'grn_id': 'grnId',
+      'received_by': 'receivedBy',
+      'delivery_note_ref': 'deliveryNoteRef',
+      'total_received_tzs': 'totalReceivedTzs',
+      'received_at': 'receivedAt',
+      'invoice_number': 'invoiceNumber',
+      'tax_tzs': 'taxTzs',
+      'three_way_match_status': 'threeWayMatchStatus',
+      'match_notes': 'matchNotes',
+      'recorded_by': 'recordedBy',
+      'voucher_number': 'voucherNumber',
+      'supplier_invoice_id': 'supplierInvoiceId',
+      'payee_name': 'payeeName',
+      'payment_method': 'paymentMethod',
+      'expense_account_code': 'expenseAccountCode',
+      'prepared_by': 'preparedBy',
+      'prepared_at': 'preparedAt',
+      'paid_by': 'paidBy',
+      'paid_at': 'paidAt',
+      'payout_reference': 'payoutReference',
       'total_tzs': 'totalTzs',
       'asset_tag': 'assetTag',
       'purchase_cost_tzs': 'purchaseCostTzs',
@@ -1332,6 +1892,10 @@ class EnterpriseSuiteService {
       'speedKmh',
       'total_tzs',
       'totalTzs',
+      'total_received_tzs',
+      'totalReceivedTzs',
+      'tax_tzs',
+      'taxTzs',
       'purchase_cost_tzs',
       'purchaseCostTzs',
       'depreciation_rate_pct',

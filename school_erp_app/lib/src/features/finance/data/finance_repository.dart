@@ -39,6 +39,7 @@ class FinanceRepository {
     required String invoiceId,
     required double amount,
     required String method,
+    String? controlNumber,
   }) async {
     final response = await _dio.post<Map<String, dynamic>>(
       '/api/v1/finance/payments',
@@ -46,6 +47,7 @@ class FinanceRepository {
         'invoiceId': invoiceId,
         'amount': amount,
         'method': method,
+        if (controlNumber != null && controlNumber.trim().isNotEmpty) 'controlNumber': controlNumber.trim(),
       },
     );
     return Map<String, dynamic>.from(response.data ?? {});

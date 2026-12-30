@@ -71,7 +71,16 @@ const sisNavigationCatalog = <SisNavEntry>[
     category: 'Finance',
     keywords: ['fees', 'invoice', 'payment', 'billing'],
     icon: Icons.payments_outlined,
-    roles: {UserRole.administration, UserRole.superAdmin, UserRole.headmaster, UserRole.accountsStaff, UserRole.parent},
+    roles: {
+      UserRole.administration,
+      UserRole.superAdmin,
+      UserRole.headmaster,
+      UserRole.accountsStaff,
+      UserRole.cashier,
+      UserRole.procurementAccountant,
+      UserRole.chiefAccountant,
+      UserRole.parent,
+    },
   ),
   SisNavEntry(
     label: 'Boarding',
@@ -150,7 +159,14 @@ const sisNavigationCatalog = <SisNavEntry>[
     category: 'Administration',
     keywords: ['analytics', 'export', 'report card'],
     icon: Icons.assessment_outlined,
-    roles: {UserRole.administration, UserRole.superAdmin, UserRole.headmaster, UserRole.accountsStaff, UserRole.academicMaster},
+    roles: {
+      UserRole.administration,
+      UserRole.superAdmin,
+      UserRole.headmaster,
+      UserRole.accountsStaff,
+      UserRole.chiefAccountant,
+      UserRole.academicMaster,
+    },
   ),
   SisNavEntry(
     label: 'Settings',

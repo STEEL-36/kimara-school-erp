@@ -36,4 +36,7 @@ enum UserRole {
   student,
   librarian,
   storekeeper,
+  cashier,
+  procurementAccountant,
+  chiefAccountant,
 }

@@ -72,6 +72,9 @@ class HrStaffBatchService {
     'Class Teacher': (roleId: 'classTeacher', deptCode: 'dept-acad'),
     'Subject Teacher': (roleId: 'subjectTeacher', deptCode: 'dept-acad'),
     'Accountant': (roleId: 'accountsStaff', deptCode: 'dept-fin'),
+    'Cashier': (roleId: 'cashier', deptCode: 'dept-fin'),
+    'Procurement Accountant': (roleId: 'procurementAccountant', deptCode: 'dept-fin'),
+    'Chief Accountant': (roleId: 'chiefAccountant', deptCode: 'dept-fin'),
     'HR Officer': (roleId: 'hrStaff', deptCode: 'dept-admin'),
     'School Doctor': (roleId: 'schoolDoctor', deptCode: 'dept-health'),
     'School Nurse': (roleId: 'schoolNurse', deptCode: 'dept-health'),
@@ -106,6 +109,9 @@ class HrStaffBatchService {
 
   static const List<String> _nonTeachingDesignations = [
     'School Director',
+    'Chief Accountant',
+    'Procurement Accountant',
+    'Cashier',
     'Accountant',
     'HR Officer',
     'Secretary',
@@ -733,6 +739,15 @@ class HrStaffBatchService {
     }
     if (lower.contains('driver')) {
       return (roleId: lower.contains('head') ? 'headDriver' : 'driver', deptCode: 'dept-transport');
+    }
+    if (lower.contains('chief account')) {
+      return (roleId: 'chiefAccountant', deptCode: 'dept-fin');
+    }
+    if (lower.contains('procurement')) {
+      return (roleId: 'procurementAccountant', deptCode: 'dept-fin');
+    }
+    if (lower.contains('cashier') || lower.contains('bursar')) {
+      return (roleId: 'cashier', deptCode: 'dept-fin');
     }
     if (lower.contains('account')) return (roleId: 'accountsStaff', deptCode: 'dept-fin');
     if (lower.contains('nurse')) return (roleId: 'schoolNurse', deptCode: 'dept-health');

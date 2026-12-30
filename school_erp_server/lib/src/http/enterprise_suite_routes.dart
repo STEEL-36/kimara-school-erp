@@ -358,9 +358,29 @@ class EnterpriseSuiteRoutes {
         return true;
       }
 
-      // ── Procurement, Assets & General Ledger ───────────────────────────────
+      // ── Procurement, Vendors, GRNs, Invoices, Vouchers, Assets & GL ────────
+      if (path == '/api/v1/procurement/vendors' && method == 'GET') {
+        if (!rbac.canViewProcurement(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Procurement/Chief Accountant role required'});
+          return true;
+        }
+        writeJson(request.response, HttpStatus.ok, {'items': await service.listVendors(schoolId)});
+        return true;
+      }
+      if (path == '/api/v1/procurement/vendors' && method == 'POST') {
+        if (!rbac.canManageProcurement(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Procurement Accountant role required'});
+          return true;
+        }
+        writeJson(
+          request.response,
+          HttpStatus.created,
+          await service.upsertVendor(schoolId, actorId, await _readBody(request)),
+        );
+        return true;
+      }
       if (path == '/api/v1/procurement/orders' && method == 'GET') {
-        if (!rbac.canAccessFinance(role)) {
+        if (!rbac.canViewProcurement(role)) {
           writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
           return true;
         }
@@ -368,16 +388,148 @@ class EnterpriseSuiteRoutes {
         return true;
       }
       if (path == '/api/v1/procurement/orders' && method == 'POST') {
-        if (!rbac.canManageFinance(role)) {
-          writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+        if (!rbac.canManageProcurement(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Procurement Accountant role required to create POs'});
           return true;
         }
         final data = await _readBody(request);
         writeJson(request.response, HttpStatus.created, await service.createPurchaseOrder(schoolId, actorId, data));
         return true;
       }
+      final poSubmitMatch = RegExp(r'^/api/v1/procurement/orders/([^/]+)/submit$').firstMatch(path);
+      if (poSubmitMatch != null && method == 'POST') {
+        if (!rbac.canManageProcurement(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Procurement Accountant role required'});
+          return true;
+        }
+        writeJson(
+          request.response,
+          HttpStatus.ok,
+          await service.submitPurchaseOrder(schoolId, poSubmitMatch.group(1)!, actorId),
+        );
+        return true;
+      }
+      final poDecideMatch = RegExp(r'^/api/v1/procurement/orders/([^/]+)/decide$').firstMatch(path);
+      if (poDecideMatch != null && method == 'POST') {
+        if (!rbac.canApproveProcurementAndVouchers(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/Leadership role required to approve POs'});
+          return true;
+        }
+        final data = await _readBody(request);
+        writeJson(
+          request.response,
+          HttpStatus.ok,
+          await service.decidePurchaseOrder(
+            schoolId,
+            poDecideMatch.group(1)!,
+            actorId,
+            approve: data['approve'] == true,
+            reason: data['reason']?.toString(),
+          ),
+        );
+        return true;
+      }
+      if (path == '/api/v1/procurement/grn' && method == 'GET') {
+        if (!rbac.canViewProcurement(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+          return true;
+        }
+        writeJson(request.response, HttpStatus.ok, {'items': await service.listGrns(schoolId)});
+        return true;
+      }
+      if (path == '/api/v1/procurement/grn' && method == 'POST') {
+        if (!rbac.canManageProcurement(role) && !rbac.canManageStore(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Procurement Accountant or Storekeeper role required'});
+          return true;
+        }
+        writeJson(
+          request.response,
+          HttpStatus.created,
+          await service.createGrn(schoolId, actorId, await _readBody(request)),
+        );
+        return true;
+      }
+      if (path == '/api/v1/procurement/supplier-invoices' && method == 'GET') {
+        if (!rbac.canViewProcurement(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+          return true;
+        }
+        writeJson(request.response, HttpStatus.ok, {'items': await service.listSupplierInvoices(schoolId)});
+        return true;
+      }
+      if (path == '/api/v1/procurement/supplier-invoices' && method == 'POST') {
+        if (!rbac.canManageProcurement(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Procurement Accountant role required'});
+          return true;
+        }
+        writeJson(
+          request.response,
+          HttpStatus.created,
+          await service.recordSupplierInvoice(schoolId, actorId, await _readBody(request)),
+        );
+        return true;
+      }
+      if (path == '/api/v1/accounting/payment-vouchers' && method == 'GET') {
+        if (!rbac.canViewProcurement(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+          return true;
+        }
+        writeJson(request.response, HttpStatus.ok, {'items': await service.listPaymentVouchers(schoolId)});
+        return true;
+      }
+      if (path == '/api/v1/accounting/payment-vouchers' && method == 'POST') {
+        if (!rbac.canManageProcurement(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Procurement Accountant role required to prepare payment vouchers'});
+          return true;
+        }
+        writeJson(
+          request.response,
+          HttpStatus.created,
+          await service.createPaymentVoucher(schoolId, actorId, await _readBody(request)),
+        );
+        return true;
+      }
+      final pvDecideMatch = RegExp(r'^/api/v1/accounting/payment-vouchers/([^/]+)/decide$').firstMatch(path);
+      if (pvDecideMatch != null && method == 'POST') {
+        if (!rbac.canApproveProcurementAndVouchers(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant role required to approve payment vouchers'});
+          return true;
+        }
+        final data = await _readBody(request);
+        writeJson(
+          request.response,
+          HttpStatus.ok,
+          await service.decidePaymentVoucher(
+            schoolId,
+            pvDecideMatch.group(1)!,
+            actorId,
+            approve: data['approve'] == true,
+            reason: data['reason']?.toString(),
+          ),
+        );
+        return true;
+      }
+      final pvPayMatch = RegExp(r'^/api/v1/accounting/payment-vouchers/([^/]+)/pay$').firstMatch(path);
+      if (pvPayMatch != null && method == 'POST') {
+        if (!rbac.canManageAccountingLedgerAndReconciliation(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant role required to authorize payout'});
+          return true;
+        }
+        final data = await _readBody(request);
+        writeJson(
+          request.response,
+          HttpStatus.ok,
+          await service.markPaymentVoucherPaid(
+            schoolId,
+            pvPayMatch.group(1)!,
+            actorId,
+            payoutReference: data['payoutReference']?.toString(),
+          ),
+        );
+        return true;
+      }
       if (path == '/api/v1/assets' && method == 'GET') {
-        if (!rbac.canAccessFinance(role) && !rbac.canViewAdminDashboard(role) && !rbac.canAccessStore(role)) {
+        if (!rbac.canViewProcurement(role) && !rbac.canViewAdminDashboard(role) && !rbac.canAccessStore(role)) {
           writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
           return true;
         }
@@ -385,8 +537,8 @@ class EnterpriseSuiteRoutes {
         return true;
       }
       if (path == '/api/v1/assets' && method == 'POST') {
-        if (!rbac.canManageFinance(role)) {
-          writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+        if (!rbac.canManageProcurement(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Procurement Accountant role required'});
           return true;
         }
         final data = await _readBody(request);
@@ -394,16 +546,16 @@ class EnterpriseSuiteRoutes {
         return true;
       }
       if (path == '/api/v1/accounting/ledger-entries' && method == 'GET') {
-        if (!rbac.canAccessFinance(role)) {
-          writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+        if (!rbac.canViewAccountingReports(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/Leadership role required'});
           return true;
         }
         writeJson(request.response, HttpStatus.ok, {'items': await service.listGlJournalEntries(schoolId)});
         return true;
       }
       if (path == '/api/v1/accounting/ledger-entries' && method == 'POST') {
-        if (!rbac.canManageFinance(role)) {
-          writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+        if (!rbac.canManageAccountingLedgerAndReconciliation(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant role required to post journal entries'});
           return true;
         }
         final data = await _readBody(request);

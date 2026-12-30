@@ -314,6 +314,10 @@ class HrRoutes {
     }
 
     if (path == '/api/v1/hr/payroll/runs' && method == 'GET') {
+      if (!_perms.canProcessPayroll(tenant.activeRole)) {
+        writeJson(request.response, HttpStatus.forbidden, {'error': 'Payroll authorization required'});
+        return true;
+      }
       writeJson(request.response, HttpStatus.ok, {'items': await service.listPayrollRuns(schoolId)});
       return true;
     }
@@ -332,6 +336,10 @@ class HrRoutes {
     }
 
     if (path == '/api/v1/hr/payroll/payslips' && method == 'GET') {
+      if (!_perms.canProcessPayroll(tenant.activeRole)) {
+        writeJson(request.response, HttpStatus.forbidden, {'error': 'Payroll authorization required'});
+        return true;
+      }
       final runId = request.uri.queryParameters['payrollRunId'];
       writeJson(
         request.response,
@@ -343,12 +351,20 @@ class HrRoutes {
 
     final payslipMatch = RegExp(r'^/api/v1/hr/payslips/([^/]+)$').firstMatch(path);
     if (payslipMatch != null && method == 'GET') {
+      if (!_perms.canProcessPayroll(tenant.activeRole)) {
+        writeJson(request.response, HttpStatus.forbidden, {'error': 'Payroll authorization required'});
+        return true;
+      }
       writeJson(request.response, HttpStatus.ok, await service.getPayslip(payslipMatch.group(1)!));
       return true;
     }
 
     final payslipExportMatch = RegExp(r'^/api/v1/hr/payslips/([^/]+)/export$').firstMatch(path);
     if (payslipExportMatch != null && method == 'GET') {
+      if (!_perms.canProcessPayroll(tenant.activeRole)) {
+        writeJson(request.response, HttpStatus.forbidden, {'error': 'Payroll authorization required'});
+        return true;
+      }
       final format = request.uri.queryParameters['format'] ?? 'pdf';
       writeJson(
         request.response,

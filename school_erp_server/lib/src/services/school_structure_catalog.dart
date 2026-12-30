@@ -36,6 +36,9 @@ abstract final class SchoolStructureCatalog {
     'classTeacher': 'Class teacher',
     'subjectTeacher': 'Subject teacher',
     'accountsStaff': 'Accounts staff',
+    'cashier': 'Cashier',
+    'procurementAccountant': 'Procurement accountant',
+    'chiefAccountant': 'Chief accountant',
     'hrStaff': 'HR officer',
     'parent': 'Parent / guardian',
     'headBoarding': 'Head matron/patron',
@@ -183,7 +186,14 @@ abstract final class SchoolStructureCatalog {
     for (final code in roleDefinitions.keys) {
       visible[code] = switch (code) {
         'superAdmin' || 'administration' || 'headmaster' || 'schoolDirector' ||
-        'parent' || 'schoolSecretary' || 'accountsStaff' || 'hrStaff' || 'printingOfficer' =>
+        'parent' ||
+        'schoolSecretary' ||
+        'accountsStaff' ||
+        'cashier' ||
+        'procurementAccountant' ||
+        'chiefAccountant' ||
+        'hrStaff' ||
+        'printingOfficer' =>
           true,
         'academicMaster' || 'academicStaff' => structure.hasSecondaryOrAbove,
         'teacher' || 'classTeacher' =>

@@ -21,10 +21,11 @@ class _FinancePaymentPageState extends ConsumerState<FinancePaymentPage> {
   final _formKey = GlobalKey<FormState>();
   String? _invoiceId;
   final _amountCtrl = TextEditingController();
+  final _controlNoCtrl = TextEditingController();
   String _method = 'CASH';
   bool _saving = false;
 
-  static const _methods = ['CASH', 'BANK', 'CHEQUE'];
+  static const _methods = ['CASH', 'BANK', 'MOBILE_MONEY', 'CHEQUE'];
 
   @override
   void initState() {
@@ -53,6 +54,7 @@ class _FinancePaymentPageState extends ConsumerState<FinancePaymentPage> {
   @override
   void dispose() {
     _amountCtrl.dispose();
+    _controlNoCtrl.dispose();
     super.dispose();
   }
 
@@ -64,6 +66,7 @@ class _FinancePaymentPageState extends ConsumerState<FinancePaymentPage> {
             invoiceId: _invoiceId!,
             amount: double.tryParse(_amountCtrl.text) ?? 0,
             method: _method,
+            controlNumber: _controlNoCtrl.text.trim(),
           );
       ref.invalidate(invoicesProvider);
       if (!mounted) return;
@@ -144,6 +147,14 @@ class _FinancePaymentPageState extends ConsumerState<FinancePaymentPage> {
                       DropdownMenuItem(value: m, child: Text(m)),
                   ],
                   onChanged: (v) => setState(() => _method = v ?? 'CASH'),
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                TextFormField(
+                  controller: _controlNoCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Control Number / Bank Slip / M-Pesa Ref (Optional)',
+                    prefixIcon: Icon(Icons.confirmation_number_outlined),
+                  ),
                 ),
                 const SizedBox(height: AppSpacing.xxl),
                 FilledButton(

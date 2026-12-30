@@ -91,6 +91,8 @@ class _EnterpriseOperationsHubPageState extends ConsumerState<EnterpriseOperatio
           UserRole.headmasterLower,
           UserRole.headmasterSecondary,
           UserRole.accountsStaff,
+          UserRole.procurementAccountant,
+          UserRole.chiefAccountant,
         }.contains(r));
 
     Future<Map<String, dynamic>> safeGet(String path) async {

@@ -128,6 +128,7 @@ import 'package:school_erp_app/src/features/finance/presentation/finance_hub_pag
 import 'package:school_erp_app/src/features/finance/presentation/finance_invoices_page.dart';
 import 'package:school_erp_app/src/features/finance/presentation/finance_payment_page.dart';
 import 'package:school_erp_app/src/features/finance/presentation/finance_extended_pages.dart';
+import 'package:school_erp_app/src/features/finance/presentation/finance_sod_workspace_page.dart';
 import 'package:school_erp_app/src/features/school_director/presentation/school_director_audit_page.dart';
 import 'package:school_erp_app/src/features/health/presentation/health_hub_page.dart';
 import 'package:school_erp_app/src/features/kitchen/presentation/kitchen_hub_page.dart';
@@ -670,6 +671,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
             path: '/finance',
             builder: (_, __) => const FinanceHubPage(),
             routes: [
+              GoRoute(path: 'operations', builder: (_, __) => const FinanceSodWorkspacePage()),
               GoRoute(path: 'invoices', builder: (_, __) => const FinanceInvoicesPage()),
               GoRoute(
                 path: 'payments',

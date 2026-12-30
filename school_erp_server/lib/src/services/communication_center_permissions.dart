@@ -31,7 +31,8 @@ class CommunicationCenterPermissions {
         role == ErpRole.administration ||
         role == ErpRole.superAdmin ||
         role == ErpRole.schoolDirector ||
-        role == ErpRole.accountsStaff;
+        role == ErpRole.accountsStaff ||
+        role == ErpRole.chiefAccountant;
   }
 
   bool canPublishAnnouncements(ErpRole role) {

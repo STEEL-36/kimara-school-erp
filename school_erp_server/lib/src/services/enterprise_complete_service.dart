@@ -34,6 +34,8 @@ class EnterpriseCompleteService {
   final List<Map<String, dynamic>> _pickups = [];
   final List<Map<String, dynamic>> _consents = [];
   final List<Map<String, dynamic>> _budgets = [];
+  final List<Map<String, dynamic>> _pettyCashVouchers = [];
+  final List<Map<String, dynamic>> _bankReconciliations = [];
   final List<Map<String, dynamic>> _staffLeaves = [];
   int _seq = 0;
 
@@ -1375,12 +1377,20 @@ class EnterpriseCompleteService {
     };
   }
 
-  Future<Map<String, dynamic>> reconcileBankStatement(String schoolId, Map<String, dynamic> body) async {
+  Future<Map<String, dynamic>> reconcileBankStatement(
+    String schoolId,
+    Map<String, dynamic> body, {
+    String actorId = 'system',
+  }) async {
+    final recType = '${body['reconciliationType'] ?? 'BANK'}'.trim().toUpperCase();
+    final accountName = '${body['accountName'] ?? (recType == 'CONTROL_NUMBER' ? 'Control Number Clearing' : 'NMB Operating Account')}'.trim();
+    final statementDate = '${body['statementDate'] ?? DateTime.now().toUtc().toIso8601String().substring(0, 10)}'.trim();
     final bankLines = (body['lines'] as List<dynamic>? ?? const [])
         .whereType<Map>()
         .map((e) => Map<String, dynamic>.from(e))
         .toList();
     final knownAmounts = <double>[];
+    final knownControls = <String>{};
     if (_db != null) {
       final res = await _db.execute(
         'SELECT total_debit FROM gl_journal_entries WHERE school_id = :schoolId',
@@ -1389,26 +1399,276 @@ class EnterpriseCompleteService {
       for (final r in res.rows) {
         knownAmounts.add(_d(r.assoc()['total_debit']));
       }
+      if (recType == 'CONTROL_NUMBER') {
+        final pRes = await _db.execute(
+          '''
+          SELECT p.control_number, p.reference_no, p.amount
+          FROM payments p
+          JOIN invoices i ON i.id = p.invoice_id
+          JOIN students s ON s.id = i.student_id
+          WHERE s.school_id = :schoolId AND p.status <> 'VOIDED'
+          ''',
+          {'schoolId': schoolId},
+        );
+        for (final r in pRes.rows) {
+          final m = r.assoc();
+          final cn = '${m['control_number'] ?? m['reference_no'] ?? ''}'.trim();
+          if (cn.isNotEmpty) knownControls.add(cn.toUpperCase());
+          knownAmounts.add(_d(m['amount']));
+        }
+      }
     }
+    final extraRefs = (body['knownReferences'] as List<dynamic>? ?? const [])
+        .map((e) => '$e'.trim().toUpperCase())
+        .where((e) => e.isNotEmpty);
+    knownControls.addAll(extraRefs);
+    final extraAmts = (body['knownAmounts'] as List<dynamic>? ?? const [])
+        .map(_d)
+        .where((e) => e > 0);
+    knownAmounts.addAll(extraAmts);
+
     final matched = <Map<String, dynamic>>[];
     final unmatched = <Map<String, dynamic>>[];
+    var statementTotal = 0.0;
+    var matchedTotal = 0.0;
     for (final line in bankLines) {
       final amt = _d(line['amountTzs'] ?? line['amount']).abs();
-      final hit = knownAmounts.any((k) => (k - amt).abs() < 0.01);
-      if (hit) {
+      statementTotal += amt;
+      final ctrl = '${line['controlNumber'] ?? line['reference'] ?? ''}'.trim().toUpperCase();
+      final ctrlHit = recType == 'CONTROL_NUMBER' && ctrl.isNotEmpty && knownControls.contains(ctrl);
+      final amtHit = knownAmounts.any((k) => (k - amt).abs() < 0.01);
+      if (ctrlHit || (recType != 'CONTROL_NUMBER' && amtHit) || (ctrl.isEmpty && amtHit)) {
         matched.add({...line, 'status': 'MATCHED'});
+        matchedTotal += amt;
       } else {
         unmatched.add({...line, 'status': 'UNMATCHED'});
       }
     }
-    return {
+    final statementBalance = body['statementBalanceTzs'] != null ? _d(body['statementBalanceTzs']) : statementTotal;
+    final ledgerBalance = body['ledgerBalanceTzs'] != null ? _d(body['ledgerBalanceTzs']) : matchedTotal;
+    final variance = double.parse((statementBalance - ledgerBalance).toStringAsFixed(2));
+    final record = {
+      'id': _nextId('rec'),
       'schoolId': schoolId,
+      'reconciliationType': recType,
+      'accountName': accountName,
+      'statementDate': statementDate,
+      'statementBalanceTzs': statementBalance,
+      'ledgerBalanceTzs': ledgerBalance,
+      'varianceTzs': variance,
       'totalStatementLines': bankLines.length,
       'matchedCount': matched.length,
       'unmatchedCount': unmatched.length,
       'matched': matched,
       'unmatched': unmatched,
+      'status': unmatched.isEmpty && variance.abs() < 0.01 ? 'RECONCILED' : 'WITH_VARIANCE',
+      'reconciledBy': actorId,
+      'reconciledAt': DateTime.now().toUtc().toIso8601String(),
     };
+    if (_db != null) {
+      await _db.execute(
+        '''
+        INSERT INTO bank_reconciliations
+          (id, school_id, reconciliation_type, account_name, statement_date, statement_balance_tzs, ledger_balance_tzs, variance_tzs, matched_count, unmatched_count, matched_references_json, unmatched_items_json, status, reconciled_by)
+        VALUES
+          (:id, :schoolId, :type, :acct, :sdate, :sbal, :lbal, :var, :mc, :uc, :matched, :unmatched, :status, :actor)
+        ''',
+        {
+          'id': record['id'],
+          'schoolId': schoolId,
+          'type': recType,
+          'acct': accountName,
+          'sdate': statementDate,
+          'sbal': statementBalance,
+          'lbal': ledgerBalance,
+          'var': variance,
+          'mc': matched.length,
+          'uc': unmatched.length,
+          'matched': jsonEncode(matched),
+          'unmatched': jsonEncode(unmatched),
+          'status': record['status'],
+          'actor': actorId,
+        },
+      );
+    } else {
+      _bankReconciliations.add(record);
+    }
+    return record;
+  }
+
+  Future<List<Map<String, dynamic>>> listBankReconciliations(String schoolId) async {
+    if (_db != null) {
+      final res = await _db.execute(
+        'SELECT * FROM bank_reconciliations WHERE school_id = :schoolId ORDER BY reconciled_at DESC',
+        {'schoolId': schoolId},
+      );
+      return res.rows.map((r) => _normalize(r.assoc())).toList();
+    }
+    return _bankReconciliations.where((r) => r['schoolId'] == schoolId).toList();
+  }
+
+  // ── 8b. Petty Cash Voucher Approval & Disbursement ────────────────────────
+
+  Future<List<Map<String, dynamic>>> listPettyCashVouchers(String schoolId) async {
+    if (_db != null) {
+      final res = await _db.execute(
+        'SELECT * FROM petty_cash_vouchers WHERE school_id = :schoolId ORDER BY requested_at DESC',
+        {'schoolId': schoolId},
+      );
+      return res.rows.map((r) => _normalize(r.assoc())).toList();
+    }
+    return _pettyCashVouchers.where((v) => v['schoolId'] == schoolId).toList();
+  }
+
+  Future<Map<String, dynamic>> createPettyCashVoucher(
+    String schoolId,
+    String actorId,
+    Map<String, dynamic> body,
+  ) async {
+    final payee = '${body['payeeName'] ?? ''}'.trim();
+    final purpose = '${body['purpose'] ?? ''}'.trim();
+    final amount = _d(body['amountTzs']);
+    if (payee.isEmpty || purpose.isEmpty || amount <= 0) {
+      throw ArgumentError('payeeName, purpose, and positive amountTzs are required');
+    }
+    final record = {
+      'id': _nextId('pcv'),
+      'schoolId': schoolId,
+      'voucherNumber': '${body['voucherNumber'] ?? 'PCV-${1000 + _seq}'}',
+      'payeeName': payee,
+      'purpose': purpose,
+      'amountTzs': amount,
+      'expenseAccountCode': '${body['expenseAccountCode'] ?? '5200'}',
+      'status': 'PENDING_APPROVAL',
+      'requestedBy': actorId,
+      'requestedAt': DateTime.now().toUtc().toIso8601String(),
+    };
+    if (_db != null) {
+      await _db.execute(
+        '''
+        INSERT INTO petty_cash_vouchers
+          (id, school_id, voucher_number, payee_name, purpose, amount_tzs, expense_account_code, status, requested_by)
+        VALUES
+          (:id, :schoolId, :num, :payee, :purpose, :amt, :acct, 'PENDING_APPROVAL', :actor)
+        ''',
+        {
+          'id': record['id'],
+          'schoolId': schoolId,
+          'num': record['voucherNumber'],
+          'payee': payee,
+          'purpose': purpose,
+          'amt': amount,
+          'acct': record['expenseAccountCode'],
+          'actor': actorId,
+        },
+      );
+    } else {
+      _pettyCashVouchers.add(record);
+    }
+    return record;
+  }
+
+  Future<Map<String, dynamic>> decidePettyCashVoucher(
+    String schoolId,
+    String voucherId,
+    String actorId, {
+    required bool approve,
+    String? reason,
+  }) async {
+    final list = await listPettyCashVouchers(schoolId);
+    final voucher = list.where((v) => v['id'] == voucherId).firstOrNull;
+    if (voucher == null) throw StateError('Petty cash voucher not found');
+    if (voucher['requestedBy'] == actorId) {
+      throw StateError('Segregation of Duties violation: requester cannot approve own petty cash voucher');
+    }
+    if (voucher['status'] != 'PENDING_APPROVAL') {
+      throw StateError('Only PENDING_APPROVAL petty cash vouchers can be decided');
+    }
+    final nextStatus = approve ? 'APPROVED' : 'REJECTED';
+    if (_db != null) {
+      await _db.execute(
+        '''
+        UPDATE petty_cash_vouchers
+        SET status = :status, approved_by = :actor, approved_at = NOW(), rejected_reason = :reason
+        WHERE id = :id AND school_id = :schoolId
+        ''',
+        {
+          'id': voucherId,
+          'schoolId': schoolId,
+          'status': nextStatus,
+          'actor': actorId,
+          'reason': approve ? null : (reason ?? 'Rejected'),
+        },
+      );
+      return {...voucher, 'status': nextStatus, 'approvedBy': actorId};
+    }
+    final idx = _pettyCashVouchers.indexWhere((v) => v['id'] == voucherId && v['schoolId'] == schoolId);
+    final updated = {
+      ..._pettyCashVouchers[idx],
+      'status': nextStatus,
+      'approvedBy': actorId,
+      'approvedAt': DateTime.now().toUtc().toIso8601String(),
+      if (!approve) 'rejectedReason': reason ?? 'Rejected',
+    };
+    _pettyCashVouchers[idx] = updated;
+    return updated;
+  }
+
+  Future<Map<String, dynamic>> disbursePettyCashVoucher(
+    String schoolId,
+    String voucherId,
+    String actorId, {
+    String? receiptReference,
+  }) async {
+    final list = await listPettyCashVouchers(schoolId);
+    final voucher = list.where((v) => v['id'] == voucherId).firstOrNull;
+    if (voucher == null) throw StateError('Petty cash voucher not found');
+    if (voucher['status'] != 'APPROVED') {
+      throw StateError('Petty cash disbursement blocked: voucher must be APPROVED first (${voucher['status']})');
+    }
+    final ref = (receiptReference ?? '').trim().isNotEmpty
+        ? receiptReference!.trim()
+        : 'PC-DISB-${voucher['voucherNumber'] ?? voucherId}';
+    final amt = _d(voucher['amountTzs']);
+    if (_db != null) {
+      await _db.execute(
+        '''
+        UPDATE petty_cash_vouchers
+        SET status = 'DISBURSED', disbursed_by = :actor, disbursed_at = NOW(), receipt_reference = :ref
+        WHERE id = :id AND school_id = :schoolId
+        ''',
+        {'id': voucherId, 'schoolId': schoolId, 'actor': actorId, 'ref': ref},
+      );
+      await _db.execute(
+        '''
+        INSERT INTO gl_journal_entries (id, school_id, reference, description, lines_json, total_debit, total_credit, posted_by)
+        VALUES (:id, :schoolId, :ref, :desc, :lines, :amt, :amt, :actor)
+        ''',
+        {
+          'id': _nextId('gl'),
+          'schoolId': schoolId,
+          'ref': ref,
+          'desc': 'Petty Cash Disbursement ${voucher['voucherNumber']} - ${voucher['payeeName']}',
+          'lines': jsonEncode([
+            {'accountCode': '${voucher['expenseAccountCode'] ?? '5200'}', 'debit': amt, 'credit': 0},
+            {'accountCode': '1000', 'debit': 0, 'credit': amt},
+          ]),
+          'amt': amt,
+          'actor': actorId,
+        },
+      );
+      return {...voucher, 'status': 'DISBURSED', 'disbursedBy': actorId, 'receiptReference': ref};
+    }
+    final idx = _pettyCashVouchers.indexWhere((v) => v['id'] == voucherId && v['schoolId'] == schoolId);
+    final updated = {
+      ..._pettyCashVouchers[idx],
+      'status': 'DISBURSED',
+      'disbursedBy': actorId,
+      'disbursedAt': DateTime.now().toUtc().toIso8601String(),
+      'receiptReference': ref,
+    };
+    _pettyCashVouchers[idx] = updated;
+    return updated;
   }
 
   Future<Map<String, dynamic>> statutoryTaxReturn(String schoolId, {String format = 'json'}) async {
@@ -1728,6 +1988,25 @@ class EnterpriseCompleteService {
       'due_at': 'dueAt',
       'returned_at': 'returnedAt',
       'fine_tzs': 'fineTzs',
+      'voucher_number': 'voucherNumber',
+      'payee_name': 'payeeName',
+      'expense_account_code': 'expenseAccountCode',
+      'requested_at': 'requestedAt',
+      'approved_at': 'approvedAt',
+      'rejected_reason': 'rejectedReason',
+      'disbursed_by': 'disbursedBy',
+      'disbursed_at': 'disbursedAt',
+      'receipt_reference': 'receiptReference',
+      'reconciliation_type': 'reconciliationType',
+      'account_name': 'accountName',
+      'statement_date': 'statementDate',
+      'statement_balance_tzs': 'statementBalanceTzs',
+      'ledger_balance_tzs': 'ledgerBalanceTzs',
+      'variance_tzs': 'varianceTzs',
+      'matched_count': 'matchedCount',
+      'unmatched_count': 'unmatchedCount',
+      'reconciled_by': 'reconciledBy',
+      'reconciled_at': 'reconciledAt',
     };
     for (final e in aliases.entries) {
       if (m.containsKey(e.key) && !m.containsKey(e.value)) m[e.value] = m[e.key];
@@ -1737,6 +2016,8 @@ class EnterpriseCompleteService {
       ('summary_json', 'summary'),
       ('lines_json', 'lines'),
       ('questions_json', 'questions'),
+      ('matched_references_json', 'matched'),
+      ('unmatched_items_json', 'unmatched'),
     ]) {
       if (m[pair.$1] is String && !m.containsKey(pair.$2)) {
         try {
@@ -1755,6 +2036,9 @@ class EnterpriseCompleteService {
       'totalCredit',
       'maxScore',
       'fineTzs',
+      'statementBalanceTzs',
+      'ledgerBalanceTzs',
+      'varianceTzs',
     ]) {
       final v = m[k];
       if (v is String) {
@@ -1762,7 +2046,7 @@ class EnterpriseCompleteService {
         if (parsed != null) m[k] = parsed;
       }
     }
-    for (final k in const ['weekNumber', 'quantity', 'reorderLevel', 'durationMinutes']) {
+    for (final k in const ['weekNumber', 'quantity', 'reorderLevel', 'durationMinutes', 'matchedCount', 'unmatchedCount']) {
       final v = m[k];
       if (v is String) {
         final parsed = int.tryParse(v.trim()) ?? double.tryParse(v.trim())?.toInt();

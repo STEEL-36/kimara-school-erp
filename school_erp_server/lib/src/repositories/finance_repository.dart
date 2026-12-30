@@ -9,6 +9,15 @@ abstract class FinanceRepository {
   Future<List<InvoiceSummary>> listInvoicesForSchool(String schoolId);
   Future<List<InvoiceSummary>> listInvoicesForParent(String parentUserId);
   Future<List<Map<String, dynamic>>> listPaymentsForStudent(String studentId);
+  Future<List<Map<String, dynamic>>> listPaymentsForSchool(
+    String schoolId, {
+    String? date,
+    String? method,
+  });
+  Future<Map<String, dynamic>> dailyCashCollectionReport(
+    String schoolId, {
+    String? date,
+  });
   Future<Map<String, dynamic>> registerPayment({
     required String invoiceId,
     required double amount,
@@ -16,6 +25,20 @@ abstract class FinanceRepository {
     required String receiverUserId,
     required String schoolId,
     required String actorUserId,
+    String? controlNumber,
+  });
+  Future<Map<String, dynamic>> requestPaymentVoid({
+    required String paymentId,
+    required String schoolId,
+    required String actorUserId,
+    required String reason,
+  });
+  Future<Map<String, dynamic>> decidePaymentVoid({
+    required String paymentId,
+    required String schoolId,
+    required String actorUserId,
+    required bool approve,
+    String? reason,
   });
 
   Future<List<Map<String, dynamic>>> listAccounts(String schoolId);
@@ -81,6 +104,62 @@ class InMemoryFinanceRepository implements FinanceRepository {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> listPaymentsForSchool(
+    String schoolId, {
+    String? date,
+    String? method,
+  }) async {
+    return _payments.where((p) {
+      if ((p['schoolId'] ?? '') != schoolId) return false;
+      if (date != null && date.isNotEmpty) {
+        final created = '${p['createdAt'] ?? ''}';
+        if (!created.startsWith(date)) return false;
+      }
+      if (method != null && method.isNotEmpty && p['method'] != method) return false;
+      return true;
+    }).map((p) => Map<String, dynamic>.from(p)).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> dailyCashCollectionReport(
+    String schoolId, {
+    String? date,
+  }) async {
+    final targetDate = (date ?? '').trim().isNotEmpty
+        ? date!.trim()
+        : DateTime.now().toUtc().toIso8601String().substring(0, 10);
+    final items = await listPaymentsForSchool(schoolId, date: targetDate);
+    final byMethod = <String, double>{};
+    var totalPosted = 0.0;
+    var totalVoided = 0.0;
+    var postedCount = 0;
+    var voidedCount = 0;
+    for (final p in items) {
+      final status = '${p['status'] ?? 'POSTED'}';
+      final amt = ((p['amount'] as num?) ?? 0).toDouble();
+      final m = '${p['method'] ?? 'CASH'}';
+      if (status == 'VOIDED') {
+        totalVoided += amt;
+        voidedCount++;
+      } else {
+        totalPosted += amt;
+        postedCount++;
+        byMethod[m] = (byMethod[m] ?? 0) + amt;
+      }
+    }
+    return {
+      'schoolId': schoolId,
+      'date': targetDate,
+      'totalCollectedTzs': totalPosted,
+      'totalVoidedTzs': totalVoided,
+      'postedCount': postedCount,
+      'voidedCount': voidedCount,
+      'byMethodTzs': byMethod,
+      'receipts': items,
+    };
+  }
+
+  @override
   Future<List<Map<String, dynamic>>> listAccounts(String schoolId) async {
     await _ensureAccounts(schoolId);
     return List<Map<String, dynamic>>.from(_accountsBySchool[schoolId] ?? []);
@@ -110,20 +189,28 @@ class InMemoryFinanceRepository implements FinanceRepository {
     required String receiverUserId,
     required String schoolId,
     required String actorUserId,
+    String? controlNumber,
   }) async {
     if (invoiceId.isEmpty) throw StateError('invoiceId is required');
     if (amount <= 0) throw StateError('amount must be positive');
     final invoice = _invoices.where((i) => i.id == invoiceId).firstOrNull;
     if (invoice == null) throw StateError('Invoice not found');
 
+    final normalizedMethod = method.trim().toUpperCase();
     final paymentId = 'pay-${_uuid.v4()}';
     final payment = <String, dynamic>{
       'id': paymentId,
+      'schoolId': schoolId,
       'invoiceId': invoiceId,
+      'invoiceNo': invoice.invoiceNo,
+      'studentId': invoice.studentId,
+      'studentName': invoice.studentName,
       'amount': amount,
-      'method': method,
+      'method': normalizedMethod,
+      'controlNumber': controlNumber?.trim().isNotEmpty == true ? controlNumber!.trim() : null,
+      'status': 'POSTED',
       'receiverUserId': receiverUserId,
-      'createdAt': DateTime.now().toIso8601String(),
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
     };
     _payments.add(payment);
 
@@ -144,7 +231,7 @@ class InMemoryFinanceRepository implements FinanceRepository {
     }
 
     await _ensureAccounts(schoolId);
-    final cashAccount = SchoolChartOfAccounts.cashAccountForMethod(method);
+    final cashAccount = SchoolChartOfAccounts.cashAccountForMethod(normalizedMethod);
     final journal = await _postJournalEntry(
       schoolId: schoolId,
       entryId: 'je-payment-$paymentId',
@@ -159,6 +246,102 @@ class InMemoryFinanceRepository implements FinanceRepository {
     );
 
     return {...payment, 'journalEntry': journal};
+  }
+
+  @override
+  Future<Map<String, dynamic>> requestPaymentVoid({
+    required String paymentId,
+    required String schoolId,
+    required String actorUserId,
+    required String reason,
+  }) async {
+    if (reason.trim().isEmpty) throw StateError('Void reason is required');
+    final idx = _payments.indexWhere((p) => p['id'] == paymentId && p['schoolId'] == schoolId);
+    if (idx < 0) throw StateError('Payment receipt not found');
+    final payment = _payments[idx];
+    if (payment['status'] == 'VOIDED') throw StateError('Receipt is already voided');
+    final updated = {
+      ...payment,
+      'status': 'VOID_REQUESTED',
+      'voidRequestedBy': actorUserId,
+      'voidRequestedAt': DateTime.now().toUtc().toIso8601String(),
+      'voidReason': reason.trim(),
+    };
+    _payments[idx] = updated;
+    return updated;
+  }
+
+  @override
+  Future<Map<String, dynamic>> decidePaymentVoid({
+    required String paymentId,
+    required String schoolId,
+    required String actorUserId,
+    required bool approve,
+    String? reason,
+  }) async {
+    final idx = _payments.indexWhere((p) => p['id'] == paymentId && p['schoolId'] == schoolId);
+    if (idx < 0) throw StateError('Payment receipt not found');
+    final payment = _payments[idx];
+    if (payment['status'] == 'VOIDED') throw StateError('Receipt is already voided');
+    if (payment['voidRequestedBy'] == actorUserId) {
+      throw StateError('Segregation of Duties violation: requestor cannot approve own receipt void');
+    }
+    if (!approve) {
+      final updated = {
+        ...payment,
+        'status': 'VOID_REJECTED',
+        'voidApprovedBy': actorUserId,
+        'voidApprovedAt': DateTime.now().toUtc().toIso8601String(),
+        if (reason != null && reason.trim().isNotEmpty) 'voidDecisionReason': reason.trim(),
+      };
+      _payments[idx] = updated;
+      return updated;
+    }
+
+    final amount = ((payment['amount'] as num?) ?? 0).toDouble();
+    final invoiceId = '${payment['invoiceId'] ?? ''}';
+    final invIdx = _invoices.indexWhere((i) => i.id == invoiceId);
+    if (invIdx >= 0) {
+      final inv = _invoices[invIdx];
+      final newPaid = (inv.amountPaid - amount).clamp(0.0, inv.amountDue);
+      final status = newPaid >= inv.amountDue
+          ? 'PAID'
+          : (newPaid > 0 ? 'PARTIAL' : 'PENDING');
+      _invoices[invIdx] = InvoiceSummary(
+        id: inv.id,
+        studentId: inv.studentId,
+        studentName: inv.studentName,
+        invoiceNo: inv.invoiceNo,
+        amountDue: inv.amountDue,
+        amountPaid: newPaid,
+        status: status,
+      );
+    }
+
+    final cashAccount = SchoolChartOfAccounts.cashAccountForMethod('${payment['method'] ?? 'CASH'}');
+    final reversal = await _postJournalEntry(
+      schoolId: schoolId,
+      entryId: 'je-void-$paymentId',
+      referenceType: 'PAYMENT_VOID',
+      referenceId: paymentId,
+      description: 'Reversal of voided receipt $paymentId (${reason ?? payment['voidReason'] ?? 'Approved void'})',
+      actorUserId: actorUserId,
+      lines: [
+        {'account': SchoolChartOfAccounts.feeIncomeAccount, 'debit': amount, 'credit': 0.0},
+        {'account': cashAccount, 'debit': 0.0, 'credit': amount},
+      ],
+    );
+
+    final updated = {
+      ...payment,
+      'status': 'VOIDED',
+      'voidApprovedBy': actorUserId,
+      'voidApprovedAt': DateTime.now().toUtc().toIso8601String(),
+      if (reason != null && reason.trim().isNotEmpty) 'voidReason': reason.trim(),
+      'reversalJournalEntry': reversal,
+    };
+    _payments[idx] = updated;
+    return updated;
   }
 
   Future<Map<String, dynamic>> _postJournalEntry({
@@ -361,7 +544,8 @@ class MysqlFinanceRepository implements FinanceRepository {
     final conn = await _db.connection();
     final result = await conn.execute(
       '''
-      SELECT p.id, p.invoice_id, p.amount, p.method, p.paid_at, p.reference_no, i.invoice_no
+      SELECT p.id, p.invoice_id, p.amount, p.method, p.control_number, p.status,
+             p.paid_at, p.reference_no, p.void_reason, i.invoice_no
       FROM payments p
       JOIN invoices i ON i.id = p.invoice_id
       WHERE i.student_id = :studentId
@@ -377,10 +561,104 @@ class MysqlFinanceRepository implements FinanceRepository {
         'invoiceNo': data['invoice_no'] ?? '',
         'amount': double.tryParse(data['amount'] ?? '0') ?? 0,
         'method': data['method'] ?? '',
+        'controlNumber': data['control_number'],
+        'status': data['status'] ?? 'POSTED',
+        'voidReason': data['void_reason'],
         'paidAt': data['paid_at']?.toString() ?? '',
         'referenceNo': data['reference_no'],
       };
     }).toList();
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> listPaymentsForSchool(
+    String schoolId, {
+    String? date,
+    String? method,
+  }) async {
+    final conn = await _db.connection();
+    final buffer = StringBuffer('''
+      SELECT p.id, p.invoice_id, p.amount, p.method, p.control_number, p.status,
+             p.paid_at, p.reference_no, p.received_by_user_id,
+             p.void_requested_by, p.void_approved_by, p.void_reason,
+             i.invoice_no, s.id AS student_id,
+             CONCAT_WS(' ', s.first_name, s.last_name) AS student_name
+      FROM payments p
+      JOIN invoices i ON i.id = p.invoice_id
+      JOIN students s ON s.id = i.student_id
+      WHERE s.school_id = :schoolId
+    ''');
+    final params = <String, dynamic>{'schoolId': schoolId};
+    if (date != null && date.trim().isNotEmpty) {
+      buffer.write(' AND DATE(p.paid_at) = :paidDate');
+      params['paidDate'] = date.trim();
+    }
+    if (method != null && method.trim().isNotEmpty) {
+      buffer.write(' AND p.method = :method');
+      params['method'] = method.trim().toUpperCase();
+    }
+    buffer.write(' ORDER BY p.paid_at DESC LIMIT 200');
+    final result = await conn.execute(buffer.toString(), params);
+    return result.rows.map((row) {
+      final d = row.assoc();
+      return {
+        'id': d['id'] ?? '',
+        'schoolId': schoolId,
+        'invoiceId': d['invoice_id'] ?? '',
+        'invoiceNo': d['invoice_no'] ?? '',
+        'studentId': d['student_id'] ?? '',
+        'studentName': d['student_name'] ?? '',
+        'amount': double.tryParse(d['amount'] ?? '0') ?? 0,
+        'method': d['method'] ?? 'CASH',
+        'controlNumber': d['control_number'],
+        'status': d['status'] ?? 'POSTED',
+        'receiverUserId': d['received_by_user_id'] ?? '',
+        'voidRequestedBy': d['void_requested_by'],
+        'voidApprovedBy': d['void_approved_by'],
+        'voidReason': d['void_reason'],
+        'paidAt': d['paid_at']?.toString() ?? '',
+        'createdAt': d['paid_at']?.toString() ?? '',
+      };
+    }).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> dailyCashCollectionReport(
+    String schoolId, {
+    String? date,
+  }) async {
+    final targetDate = (date ?? '').trim().isNotEmpty
+        ? date!.trim()
+        : DateTime.now().toUtc().toIso8601String().substring(0, 10);
+    final items = await listPaymentsForSchool(schoolId, date: targetDate);
+    final byMethod = <String, double>{};
+    var totalPosted = 0.0;
+    var totalVoided = 0.0;
+    var postedCount = 0;
+    var voidedCount = 0;
+    for (final p in items) {
+      final status = '${p['status'] ?? 'POSTED'}';
+      final amt = ((p['amount'] as num?) ?? 0).toDouble();
+      final m = '${p['method'] ?? 'CASH'}';
+      if (status == 'VOIDED') {
+        totalVoided += amt;
+        voidedCount++;
+      } else {
+        totalPosted += amt;
+        postedCount++;
+        byMethod[m] = (byMethod[m] ?? 0) + amt;
+      }
+    }
+    return {
+      'schoolId': schoolId,
+      'date': targetDate,
+      'totalCollectedTzs': totalPosted,
+      'totalVoidedTzs': totalVoided,
+      'postedCount': postedCount,
+      'voidedCount': voidedCount,
+      'byMethodTzs': byMethod,
+      'receipts': items,
+    };
   }
 
   @override
@@ -391,10 +669,12 @@ class MysqlFinanceRepository implements FinanceRepository {
     required String receiverUserId,
     required String schoolId,
     required String actorUserId,
+    String? controlNumber,
   }) async {
     if (invoiceId.isEmpty) throw StateError('invoiceId is required');
     if (amount <= 0) throw StateError('amount must be positive');
 
+    final normalizedMethod = method.trim().toUpperCase();
     final conn = await _db.connection();
     final invoiceRow = await conn.execute(
       '''
@@ -414,14 +694,15 @@ class MysqlFinanceRepository implements FinanceRepository {
     final paymentId = _uuid.v4();
     await conn.execute(
       '''
-      INSERT INTO payments (id, invoice_id, amount, method, paid_at, received_by_user_id)
-      VALUES (:id, :invoiceId, :amount, :method, NOW(), :receiver)
+      INSERT INTO payments (id, invoice_id, amount, method, control_number, status, paid_at, received_by_user_id)
+      VALUES (:id, :invoiceId, :amount, :method, :controlNumber, 'POSTED', NOW(), :receiver)
       ''',
       {
         'id': paymentId,
         'invoiceId': invoiceId,
         'amount': amount.toStringAsFixed(2),
-        'method': method,
+        'method': normalizedMethod,
+        'controlNumber': controlNumber?.trim().isNotEmpty == true ? controlNumber!.trim() : null,
         'receiver': receiverUserId,
       },
     );
@@ -440,7 +721,7 @@ class MysqlFinanceRepository implements FinanceRepository {
     );
 
     await _ensureAccountsSeeded(resolvedSchoolId);
-    final cashAccount = SchoolChartOfAccounts.cashAccountForMethod(method);
+    final cashAccount = SchoolChartOfAccounts.cashAccountForMethod(normalizedMethod);
     final journal = await _postJournalEntry(
       conn: conn,
       schoolId: resolvedSchoolId,
@@ -457,12 +738,137 @@ class MysqlFinanceRepository implements FinanceRepository {
 
     return {
       'id': paymentId,
-      'status': 'recorded',
+      'status': 'POSTED',
       'invoiceId': invoiceId,
       'amount': amount,
-      'method': method,
+      'method': normalizedMethod,
+      if (controlNumber != null && controlNumber.trim().isNotEmpty) 'controlNumber': controlNumber.trim(),
       'journalEntry': journal,
     };
+  }
+
+  @override
+  Future<Map<String, dynamic>> requestPaymentVoid({
+    required String paymentId,
+    required String schoolId,
+    required String actorUserId,
+    required String reason,
+  }) async {
+    if (reason.trim().isEmpty) throw StateError('Void reason is required');
+    final conn = await _db.connection();
+    final res = await conn.execute(
+      '''
+      SELECT p.id, p.status
+      FROM payments p
+      JOIN invoices i ON i.id = p.invoice_id
+      JOIN students s ON s.id = i.student_id
+      WHERE p.id = :id AND s.school_id = :schoolId
+      LIMIT 1
+      ''',
+      {'id': paymentId, 'schoolId': schoolId},
+    );
+    if (res.rows.isEmpty) throw StateError('Payment receipt not found');
+    final status = res.rows.first.assoc()['status'] ?? 'POSTED';
+    if (status == 'VOIDED') throw StateError('Receipt is already voided');
+    await conn.execute(
+      '''
+      UPDATE payments
+      SET status = 'VOID_REQUESTED',
+          void_requested_by = :actor,
+          void_requested_at = NOW(),
+          void_reason = :reason
+      WHERE id = :id
+      ''',
+      {'id': paymentId, 'actor': actorUserId, 'reason': reason.trim()},
+    );
+    return {'id': paymentId, 'status': 'VOID_REQUESTED', 'voidRequestedBy': actorUserId, 'voidReason': reason.trim()};
+  }
+
+  @override
+  Future<Map<String, dynamic>> decidePaymentVoid({
+    required String paymentId,
+    required String schoolId,
+    required String actorUserId,
+    required bool approve,
+    String? reason,
+  }) async {
+    final conn = await _db.connection();
+    final res = await conn.execute(
+      '''
+      SELECT p.id, p.invoice_id, p.amount, p.method, p.status, p.void_requested_by, p.void_reason
+      FROM payments p
+      JOIN invoices i ON i.id = p.invoice_id
+      JOIN students s ON s.id = i.student_id
+      WHERE p.id = :id AND s.school_id = :schoolId
+      LIMIT 1
+      ''',
+      {'id': paymentId, 'schoolId': schoolId},
+    );
+    if (res.rows.isEmpty) throw StateError('Payment receipt not found');
+    final row = res.rows.first.assoc();
+    if (row['status'] == 'VOIDED') throw StateError('Receipt is already voided');
+    if (row['void_requested_by'] == actorUserId) {
+      throw StateError('Segregation of Duties violation: requestor cannot approve own receipt void');
+    }
+    if (!approve) {
+      await conn.execute(
+        '''
+        UPDATE payments
+        SET status = 'VOID_REJECTED',
+            void_approved_by = :actor,
+            void_approved_at = NOW(),
+            void_reason = COALESCE(:reason, void_reason)
+        WHERE id = :id
+        ''',
+        {'id': paymentId, 'actor': actorUserId, 'reason': reason?.trim().isEmpty == true ? null : reason?.trim()},
+      );
+      return {'id': paymentId, 'status': 'VOID_REJECTED', 'voidApprovedBy': actorUserId};
+    }
+
+    final amount = double.tryParse(row['amount'] ?? '0') ?? 0;
+    final invoiceId = row['invoice_id'] ?? '';
+    await conn.execute(
+      '''
+      UPDATE payments
+      SET status = 'VOIDED',
+          void_approved_by = :actor,
+          void_approved_at = NOW(),
+          void_reason = COALESCE(:reason, void_reason)
+      WHERE id = :id
+      ''',
+      {'id': paymentId, 'actor': actorUserId, 'reason': reason?.trim().isEmpty == true ? null : reason?.trim()},
+    );
+    await conn.execute(
+      '''
+      UPDATE invoices
+      SET amount_paid = GREATEST(0, amount_paid - :amount),
+          status = CASE
+            WHEN GREATEST(0, amount_paid - :amount) >= amount_due THEN 'PAID'
+            WHEN GREATEST(0, amount_paid - :amount) > 0 THEN 'PARTIAL'
+            ELSE 'PENDING'
+          END
+      WHERE id = :invoiceId
+      ''',
+      {'amount': amount.toStringAsFixed(2), 'invoiceId': invoiceId},
+    );
+
+    await _ensureAccountsSeeded(schoolId);
+    final cashAccount = SchoolChartOfAccounts.cashAccountForMethod(row['method'] ?? 'CASH');
+    final reversal = await _postJournalEntry(
+      conn: conn,
+      schoolId: schoolId,
+      entryId: 'je-void-$paymentId',
+      referenceType: 'PAYMENT_VOID',
+      referenceId: paymentId,
+      description: 'Reversal of voided receipt $paymentId (${reason ?? row['void_reason'] ?? 'Approved void'})',
+      actorUserId: actorUserId,
+      lines: [
+        {'account': SchoolChartOfAccounts.feeIncomeAccount, 'debit': amount, 'credit': 0.0},
+        {'account': cashAccount, 'debit': 0.0, 'credit': amount},
+      ],
+    );
+
+    return {'id': paymentId, 'status': 'VOIDED', 'voidApprovedBy': actorUserId, 'reversalJournalEntry': reversal};
   }
 
   Future<Map<String, dynamic>> _postJournalEntry({

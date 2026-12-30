@@ -36,4 +36,7 @@ enum ErpRole {
   student,
   librarian,
   storekeeper,
+  cashier,
+  procurementAccountant,
+  chiefAccountant,
 }

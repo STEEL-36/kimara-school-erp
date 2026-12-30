@@ -36,6 +36,12 @@ abstract final class FedenaSubmoduleAreas {
     baseRoute: '/finance',
     submodules: [
       FedenaSubmodule(
+        label: 'Accounting control center',
+        icon: Icons.verified_user_outlined,
+        route: '/finance/operations',
+        subtitle: 'Cashier, procurement, vouchers, petty cash & reconciliations',
+      ),
+      FedenaSubmodule(
         label: 'Pending fee assignment',
         icon: Icons.how_to_reg_outlined,
         route: '/finance/pending-admissions',

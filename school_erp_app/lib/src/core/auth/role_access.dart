@@ -15,6 +15,11 @@ const _roleCodeAliases = <String, UserRole>{
   'academic_staff': UserRole.academicStaff,
   'accounts_staff': UserRole.accountsStaff,
   'accounts': UserRole.accountsStaff,
+  'cashier': UserRole.cashier,
+  'procurement_accountant': UserRole.procurementAccountant,
+  'procurementaccountant': UserRole.procurementAccountant,
+  'chief_accountant': UserRole.chiefAccountant,
+  'chiefaccountant': UserRole.chiefAccountant,
   'hr': UserRole.hrStaff,
   'hr_staff': UserRole.hrStaff,
   'hrStaff': UserRole.hrStaff,
@@ -108,6 +113,9 @@ bool isSchoolAdminMonitor(Set<UserRole> roles) {
     UserRole.printingOfficer,
     UserRole.hrStaff,
     UserRole.accountsStaff,
+    UserRole.cashier,
+    UserRole.procurementAccountant,
+    UserRole.chiefAccountant,
     UserRole.academicStaff,
   };
 
@@ -235,6 +243,9 @@ bool _isGeneralStaff(Set<UserRole> roles) {
       roles.contains(UserRole.classTeacher) ||
       roles.contains(UserRole.subjectTeacher) ||
       roles.contains(UserRole.accountsStaff) ||
+      roles.contains(UserRole.cashier) ||
+      roles.contains(UserRole.procurementAccountant) ||
+      roles.contains(UserRole.chiefAccountant) ||
       roles.contains(UserRole.schoolSecretary)) {
     return true;
   }
@@ -345,6 +356,7 @@ bool _roleRouteAllows(Set<UserRole> roles, String path) {
       UserRole.headmaster,
       UserRole.hrStaff,
       UserRole.accountsStaff,
+      UserRole.chiefAccountant,
       UserRole.schoolSecretary,
       UserRole.schoolDirector,
     });
@@ -377,11 +389,35 @@ bool _roleRouteAllows(Set<UserRole> roles, String path) {
 
   if (path.startsWith('/finance')) {
     if (isHrOfficerOnly(roles)) return false;
+    final isCashierOnly = roles.contains(UserRole.cashier) &&
+        !roles.contains(UserRole.chiefAccountant) &&
+        !roles.contains(UserRole.accountsStaff) &&
+        !roles.contains(UserRole.administration) &&
+        !roles.contains(UserRole.superAdmin);
+    final isProcurementOnly = roles.contains(UserRole.procurementAccountant) &&
+        !roles.contains(UserRole.chiefAccountant) &&
+        !roles.contains(UserRole.accountsStaff) &&
+        !roles.contains(UserRole.administration) &&
+        !roles.contains(UserRole.superAdmin);
+    if (isProcurementOnly) {
+      return path == '/finance/operations' || path == '/finance';
+    }
+    if (isCashierOnly &&
+        (path.startsWith('/finance/categories') ||
+            path.startsWith('/finance/scholarships') ||
+            path.startsWith('/finance/billing-runs') ||
+            path.startsWith('/finance/journal') ||
+            path.startsWith('/finance/chart-of-accounts'))) {
+      return false;
+    }
     return any({
       UserRole.administration,
       UserRole.superAdmin,
       UserRole.headmaster,
       UserRole.accountsStaff,
+      UserRole.cashier,
+      UserRole.procurementAccountant,
+      UserRole.chiefAccountant,
       UserRole.schoolDirector,
       UserRole.parent,
     });

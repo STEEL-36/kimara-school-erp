@@ -2592,6 +2592,19 @@ class SchoolErpServer {
           );
           return;
         }
+        if (path == '/api/v1/finance/permissions' && method == 'GET') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canAccessFinance(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+            return;
+          }
+          _writeJson(request.response, HttpStatus.ok, _rbac.financePermissionsForRole(tenant.activeRole));
+          return;
+        }
         if (path == '/api/v1/finance/invoices' && method == 'GET') {
           final tenant = await _resolveTenant(request);
           if (tenant == null) {
@@ -2599,7 +2612,7 @@ class SchoolErpServer {
             return;
           }
           final role = tenant.activeRole;
-                    if (!_rbac.canAccessFinance(role)) {
+          if (!_rbac.canViewStudentFees(role)) {
             _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
             return;
           }
@@ -2619,7 +2632,7 @@ class SchoolErpServer {
             _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
             return;
           }
-          if (!_rbac.canAccessFinance(tenant.activeRole)) {
+          if (!_rbac.canViewStudentFees(tenant.activeRole)) {
             _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
             return;
           }
@@ -2640,8 +2653,8 @@ class SchoolErpServer {
             _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
             return;
           }
-          if (!_rbac.canManageFinance(tenant.activeRole)) {
-            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+          if (!_rbac.canManageFeeStructuresAndWaivers(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/Admin role required'});
             return;
           }
           final billing = _feeBillingService;
@@ -2677,8 +2690,8 @@ class SchoolErpServer {
             _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
             return;
           }
-          if (!_rbac.canManageFinance(tenant.activeRole)) {
-            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+          if (!_rbac.canManageFeeStructuresAndWaivers(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/Admin role required'});
             return;
           }
           final billing = _feeBillingService;
@@ -2710,7 +2723,7 @@ class SchoolErpServer {
             _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
             return;
           }
-          if (!_rbac.canAccessFinance(tenant.activeRole)) {
+          if (!_rbac.canViewStudentFees(tenant.activeRole)) {
             _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
             return;
           }
@@ -2725,8 +2738,8 @@ class SchoolErpServer {
             _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
             return;
           }
-          if (!_rbac.canManageFinance(tenant.activeRole)) {
-            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+          if (!_rbac.canManageFeeStructuresAndWaivers(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/Admin role required'});
             return;
           }
           final body = await utf8.decoder.bind(request).join();
@@ -2748,8 +2761,8 @@ class SchoolErpServer {
             _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
             return;
           }
-          if (!_rbac.canAccessFinance(tenant.activeRole)) {
-            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+          if (!_rbac.canViewAccountingReports(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/Leadership role required'});
             return;
           }
           final items = await _financeService.listJournalEntries(tenant.activeSchoolId);
@@ -2762,8 +2775,8 @@ class SchoolErpServer {
             _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
             return;
           }
-          if (!_rbac.canAccessFinance(tenant.activeRole)) {
-            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+          if (!_rbac.canViewAccountingReports(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/Leadership role required'});
             return;
           }
           final items = await _financeService.listAccounts(tenant.activeSchoolId);
@@ -2776,7 +2789,7 @@ class SchoolErpServer {
             _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
             return;
           }
-          if (!_rbac.canAccessFinance(tenant.activeRole)) {
+          if (!_rbac.canViewStudentFees(tenant.activeRole)) {
             _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
             return;
           }
@@ -2791,6 +2804,42 @@ class SchoolErpServer {
           _writeJson(request.response, HttpStatus.ok, {'items': items});
           return;
         }
+        if (path == '/api/v1/finance/payments' && method == 'GET') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canViewStudentFees(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+            return;
+          }
+          final q = request.uri.queryParameters;
+          final items = await _financeService.listPaymentsForSchool(
+            tenant.activeSchoolId,
+            date: q['date'],
+            method: q['method'],
+          );
+          _writeJson(request.response, HttpStatus.ok, {'items': items});
+          return;
+        }
+        if (path == '/api/v1/finance/daily-collection' && method == 'GET') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canViewDailyCashReport(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Cashier/Chief Accountant/Leadership role required'});
+            return;
+          }
+          final report = await _financeService.dailyCashCollectionReport(
+            tenant.activeSchoolId,
+            date: request.uri.queryParameters['date'],
+          );
+          _writeJson(request.response, HttpStatus.ok, report);
+          return;
+        }
         if (path == '/api/v1/finance/payments' && method == 'POST') {
           final tenant = await _resolveTenant(request);
           if (tenant == null) {
@@ -2799,8 +2848,8 @@ class SchoolErpServer {
           }
           final role = tenant.activeRole;
           final parentPayment = _rbac.canPayOwnInvoices(role);
-          if (!_rbac.canManageFinance(role) && !parentPayment) {
-            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+          if (!_rbac.canCollectStudentFees(role) && !parentPayment) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Cashier role required to issue fee receipts'});
             return;
           }
           final actorUserId = tenant.userId;
@@ -2815,6 +2864,7 @@ class SchoolErpServer {
               schoolId: tenant.activeSchoolId,
               actorUserId: actorUserId,
               restrictToParentUserId: parentPayment ? actorUserId : null,
+              controlNumber: data['controlNumber']?.toString(),
             );
             await _recordAuditEvent(
               actorUserId: actorUserId,
@@ -2842,6 +2892,75 @@ class SchoolErpServer {
           }
           return;
         }
+        final voidRequestMatch = RegExp(r'^/api/v1/finance/payments/([^/]+)/void-request$').firstMatch(path);
+        if (voidRequestMatch != null && method == 'POST') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canRequestReceiptVoid(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Cashier role required'});
+            return;
+          }
+          final body = await utf8.decoder.bind(request).join();
+          final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
+          try {
+            final updated = await _financeService.requestPaymentVoid(
+              paymentId: voidRequestMatch.group(1)!,
+              schoolId: tenant.activeSchoolId,
+              actorUserId: tenant.userId,
+              reason: (data['reason'] as String?) ?? '',
+            );
+            await _recordAuditEvent(
+              actorUserId: tenant.userId,
+              actorRole: tenant.activeRole.name,
+              action: 'FINANCE_RECEIPT_VOID_REQUEST',
+              resourceType: 'payment',
+              resourceId: voidRequestMatch.group(1)!,
+              afterData: updated,
+            );
+            _writeJson(request.response, HttpStatus.ok, updated);
+          } on StateError catch (e) {
+            _writeJson(request.response, HttpStatus.badRequest, {'error': e.message});
+          }
+          return;
+        }
+        final voidDecideMatch = RegExp(r'^/api/v1/finance/payments/([^/]+)/void-decide$').firstMatch(path);
+        if (voidDecideMatch != null && method == 'POST') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canVoidOrAdjustReceipts(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant role required to void receipts'});
+            return;
+          }
+          final body = await utf8.decoder.bind(request).join();
+          final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
+          try {
+            final updated = await _financeService.decidePaymentVoid(
+              paymentId: voidDecideMatch.group(1)!,
+              schoolId: tenant.activeSchoolId,
+              actorUserId: tenant.userId,
+              approve: data['approve'] == true,
+              reason: data['reason']?.toString(),
+            );
+            await _recordAuditEvent(
+              actorUserId: tenant.userId,
+              actorRole: tenant.activeRole.name,
+              action: data['approve'] == true ? 'FINANCE_RECEIPT_VOID_APPROVE' : 'FINANCE_RECEIPT_VOID_REJECT',
+              resourceType: 'payment',
+              resourceId: voidDecideMatch.group(1)!,
+              afterData: updated,
+            );
+            _writeJson(request.response, HttpStatus.ok, updated);
+          } on StateError catch (e) {
+            _writeJson(request.response, HttpStatus.badRequest, {'error': e.message});
+          }
+          return;
+        }
         if (path == '/api/v1/finance/payments/mpesa' && method == 'POST') {
           final tenant = await _resolveTenant(request);
           if (tenant == null) {
@@ -2849,7 +2968,7 @@ class SchoolErpServer {
             return;
           }
           final role = tenant.activeRole;
-          if (!_rbac.canManageFinance(role) && !_rbac.canPayOwnInvoices(role)) {
+          if (!_rbac.canCollectStudentFees(role) && !_rbac.canPayOwnInvoices(role)) {
             _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
             return;
           }
@@ -2877,7 +2996,7 @@ class SchoolErpServer {
             return;
           }
           final role = tenant.activeRole;
-          if (!_rbac.canManageFinance(role) && !_rbac.canPayOwnInvoices(role)) {
+          if (!_rbac.canCollectStudentFees(role) && !_rbac.canPayOwnInvoices(role)) {
             _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
             return;
           }

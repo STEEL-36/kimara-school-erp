@@ -39,6 +39,8 @@ class RbacService {
       ErpRole.schoolDoctor,
       ErpRole.schoolNurse,
       ErpRole.accountsStaff,
+      ErpRole.cashier,
+      ErpRole.chiefAccountant,
       ErpRole.parent,
       ErpRole.institutionDirector,
       ErpRole.schoolDirector,
@@ -59,7 +61,7 @@ class RbacService {
 
   bool canAssignTransportStudents(ErpRole role) => canManageTransport(role);
 
-  bool canAssignFinanceStudents(ErpRole role) => canManageFinance(role);
+  bool canAssignFinanceStudents(ErpRole role) => canManageFeeStructuresAndWaivers(role);
 
   bool canAssignBoardingStudents(ErpRole role) =>
       canAssignBoardingDormitoryStudents(role) || canAssignBoardingBedStudents(role);
@@ -76,6 +78,7 @@ class RbacService {
       ErpRole.administration,
       ErpRole.academicMaster,
       ErpRole.accountsStaff,
+      ErpRole.chiefAccountant,
       ErpRole.boardingGuardian,
       ErpRole.securityOfficer,
       ErpRole.healthOfficer,
@@ -90,18 +93,202 @@ class RbacService {
       ErpRole.headmasterLower,
       ErpRole.headmasterSecondary,
       ErpRole.accountsStaff,
+      ErpRole.cashier,
+      ErpRole.procurementAccountant,
+      ErpRole.chiefAccountant,
       ErpRole.parent,
     }.contains(role);
   }
 
-  /// Finance writes (fee structures, billing runs, adjustments, staff-recorded payments).
+  /// Legacy umbrella finance write helper (kept for general non-SoD modules such as
+  /// campus wallet top-ups; all accounting workflows use the strict SoD methods below).
   bool canManageFinance(ErpRole role) {
     return {
       ErpRole.superAdmin,
       ErpRole.administration,
       ErpRole.accountsStaff,
+      ErpRole.chiefAccountant,
     }.contains(role);
   }
+
+  /// View student fee balances and arrears (Cashier, Chief Accountant, Leadership, Parent).
+  /// Procurement Accountant is strictly excluded from student fee accounts.
+  bool canViewStudentFees(ErpRole role) {
+    return {
+      ErpRole.superAdmin,
+      ErpRole.administration,
+      ErpRole.headmaster,
+      ErpRole.headmasterLower,
+      ErpRole.headmasterSecondary,
+      ErpRole.accountsStaff,
+      ErpRole.cashier,
+      ErpRole.chiefAccountant,
+      ErpRole.parent,
+    }.contains(role);
+  }
+
+  /// Front-office student fee collection & receipt issuance.
+  /// Chief Accountant and Procurement Accountant are strictly blocked from routine receipting.
+  bool canCollectStudentFees(ErpRole role) {
+    return {
+      ErpRole.cashier,
+      ErpRole.accountsStaff,
+      ErpRole.administration,
+      ErpRole.superAdmin,
+    }.contains(role);
+  }
+
+  /// Fee structure authoring, term billing runs, scholarships & waivers.
+  /// Cashier and Procurement Accountant are strictly blocked.
+  bool canManageFeeStructuresAndWaivers(ErpRole role) {
+    return {
+      ErpRole.chiefAccountant,
+      ErpRole.accountsStaff,
+      ErpRole.administration,
+      ErpRole.superAdmin,
+    }.contains(role);
+  }
+
+  /// Cashier submits void requests; cannot void/delete receipts unilaterally.
+  bool canRequestReceiptVoid(ErpRole role) {
+    return {
+      ErpRole.cashier,
+      ErpRole.accountsStaff,
+      ErpRole.administration,
+      ErpRole.superAdmin,
+    }.contains(role);
+  }
+
+  /// Approve/execute receipt voiding and post reversing entries.
+  bool canVoidOrAdjustReceipts(ErpRole role) {
+    return {
+      ErpRole.chiefAccountant,
+      ErpRole.accountsStaff,
+      ErpRole.administration,
+      ErpRole.superAdmin,
+    }.contains(role);
+  }
+
+  /// Disburse petty cash strictly against Chief Accountant-approved petty cash vouchers.
+  bool canDisbursePettyCash(ErpRole role) {
+    return {
+      ErpRole.cashier,
+      ErpRole.accountsStaff,
+      ErpRole.administration,
+      ErpRole.superAdmin,
+    }.contains(role);
+  }
+
+  /// Create/approve/reject petty cash vouchers (Cashier & Procurement excluded from approving).
+  bool canApprovePettyCash(ErpRole role) {
+    return {
+      ErpRole.chiefAccountant,
+      ErpRole.accountsStaff,
+      ErpRole.headmaster,
+      ErpRole.headmasterLower,
+      ErpRole.headmasterSecondary,
+      ErpRole.administration,
+      ErpRole.superAdmin,
+    }.contains(role);
+  }
+
+  bool canViewDailyCashReport(ErpRole role) {
+    return {
+      ErpRole.cashier,
+      ErpRole.chiefAccountant,
+      ErpRole.accountsStaff,
+      ErpRole.headmaster,
+      ErpRole.headmasterLower,
+      ErpRole.headmasterSecondary,
+      ErpRole.schoolDirector,
+      ErpRole.institutionDirector,
+      ErpRole.administration,
+      ErpRole.superAdmin,
+    }.contains(role);
+  }
+
+  /// Create/edit vendors, POs, GRNs, supplier invoices, 3-way matching, prepare payment vouchers,
+  /// and maintain the fixed-asset register.
+  /// Cashier and Chief Accountant are blocked from routine PO creation to enforce SoD.
+  bool canManageProcurement(ErpRole role) {
+    return {
+      ErpRole.procurementAccountant,
+      ErpRole.accountsStaff,
+      ErpRole.administration,
+      ErpRole.superAdmin,
+    }.contains(role);
+  }
+
+  bool canViewProcurement(ErpRole role) {
+    return {
+      ErpRole.procurementAccountant,
+      ErpRole.chiefAccountant,
+      ErpRole.accountsStaff,
+      ErpRole.headmaster,
+      ErpRole.headmasterLower,
+      ErpRole.headmasterSecondary,
+      ErpRole.schoolDirector,
+      ErpRole.institutionDirector,
+      ErpRole.administration,
+      ErpRole.superAdmin,
+    }.contains(role);
+  }
+
+  /// Approve/reject POs and payment vouchers and authorize payouts (never Cashier or Procurement).
+  bool canApproveProcurementAndVouchers(ErpRole role) {
+    return {
+      ErpRole.chiefAccountant,
+      ErpRole.accountsStaff,
+      ErpRole.headmaster,
+      ErpRole.headmasterLower,
+      ErpRole.headmasterSecondary,
+      ErpRole.administration,
+      ErpRole.superAdmin,
+    }.contains(role);
+  }
+
+  /// General ledger journal entries, bank & control-number reconciliations, budgets & depreciation.
+  bool canManageAccountingLedgerAndReconciliation(ErpRole role) {
+    return {
+      ErpRole.chiefAccountant,
+      ErpRole.accountsStaff,
+      ErpRole.administration,
+      ErpRole.superAdmin,
+    }.contains(role);
+  }
+
+  bool canViewAccountingReports(ErpRole role) {
+    return {
+      ErpRole.chiefAccountant,
+      ErpRole.accountsStaff,
+      ErpRole.headmaster,
+      ErpRole.headmasterLower,
+      ErpRole.headmasterSecondary,
+      ErpRole.schoolDirector,
+      ErpRole.institutionDirector,
+      ErpRole.administration,
+      ErpRole.superAdmin,
+    }.contains(role);
+  }
+
+  Map<String, dynamic> financePermissionsForRole(ErpRole role) => {
+        'role': role.name,
+        'canViewStudentFees': canViewStudentFees(role),
+        'canCollectStudentFees': canCollectStudentFees(role),
+        'canManageFeeStructuresAndWaivers': canManageFeeStructuresAndWaivers(role),
+        'canRequestReceiptVoid': canRequestReceiptVoid(role),
+        'canVoidOrAdjustReceipts': canVoidOrAdjustReceipts(role),
+        'canDisbursePettyCash': canDisbursePettyCash(role),
+        'canApprovePettyCash': canApprovePettyCash(role),
+        'canViewDailyCashReport': canViewDailyCashReport(role),
+        'canManageProcurement': canManageProcurement(role),
+        'canViewProcurement': canViewProcurement(role),
+        'canApproveProcurementAndVouchers': canApproveProcurementAndVouchers(role),
+        'canManageAccountingLedgerAndReconciliation':
+            canManageAccountingLedgerAndReconciliation(role),
+        'canViewAccountingReports': canViewAccountingReports(role),
+        'canProcessPayroll': canProcessPayroll(role),
+      };
 
   /// Parents may pay only their own linked student invoices.
   bool canPayOwnInvoices(ErpRole role) => role == ErpRole.parent;
@@ -352,6 +539,7 @@ class RbacService {
       _isOperationalLead(role) ||
       role == ErpRole.hrStaff ||
       role == ErpRole.accountsStaff ||
+      role == ErpRole.chiefAccountant ||
       role == ErpRole.schoolSecretary ||
       role == ErpRole.institutionDirector ||
       role == ErpRole.schoolDirector;
@@ -372,6 +560,7 @@ class RbacService {
   bool canProcessPayroll(ErpRole role) =>
       role == ErpRole.hrStaff ||
       role == ErpRole.accountsStaff ||
+      role == ErpRole.chiefAccountant ||
       role == ErpRole.administration ||
       role == ErpRole.superAdmin;
 
@@ -405,12 +594,17 @@ class RbacService {
   bool canAccessStore(ErpRole role) =>
       _isOperationalLead(role) ||
       role == ErpRole.storekeeper ||
-      canAccessFinance(role) ||
+      role == ErpRole.procurementAccountant ||
+      role == ErpRole.chiefAccountant ||
+      role == ErpRole.accountsStaff ||
       role == ErpRole.schoolSecretary ||
       role == ErpRole.headChef;
 
   bool canManageStore(ErpRole role) =>
-      _isOperationalLead(role) || role == ErpRole.storekeeper || canManageFinance(role);
+      _isOperationalLead(role) ||
+      role == ErpRole.storekeeper ||
+      role == ErpRole.procurementAccountant ||
+      canManageAccountingLedgerAndReconciliation(role);
 
   bool canManageFacilities(ErpRole role) =>
       _isOperationalLead(role) ||
