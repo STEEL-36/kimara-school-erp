@@ -198,16 +198,30 @@ class _StudentsBatchUploadPageState extends ConsumerState<StudentsBatchUploadPag
                     Text(l10n.registeredStudents, style: Theme.of(context).textTheme.titleSmall),
                     const SizedBox(height: AppSpacing.sm),
                     ...items.map(
-                      (item) => ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const Icon(Icons.person_outline),
-                        title: Text(item['fullName'] as String? ?? ''),
-                        subtitle: Text('${item['admissionNo']} · ${item['className']} ${item['streamName']}'),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.open_in_new),
-                          onPressed: () => context.go('/students/${item['id']}'),
-                        ),
-                      ),
+                      (item) {
+                        final status = '${item['studentStatus'] ?? 'ACTIVE'}';
+                        final parentStatus = '${item['parentAccountStatus'] ?? ''}';
+                        final studentAcct = '${item['studentAccountStatus'] ?? ''}';
+                        final invoices = item['invoicesCreated'] ?? 0;
+                        final details = <String>[
+                          '${item['admissionNo']} · ${item['className']} ${item['streamName']}',
+                          'Status: $status',
+                          if (parentStatus.isNotEmpty && parentStatus != 'skipped_no_email') 'Parent login: $parentStatus',
+                          if (studentAcct.isNotEmpty && studentAcct != 'skipped_no_email') 'Student login: $studentAcct',
+                          if ((invoices is num && invoices > 0)) 'Invoices: $invoices',
+                        ];
+                        return ListTile(
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.person_outline),
+                          title: Text(item['fullName'] as String? ?? ''),
+                          subtitle: Text(details.join(' · ')),
+                          isThreeLine: true,
+                          trailing: IconButton(
+                            icon: const Icon(Icons.open_in_new),
+                            onPressed: () => context.go('/students/${item['id']}'),
+                          ),
+                        );
+                      },
                     ),
                   ],
                   if (errors.isNotEmpty) ...[

@@ -1,6 +1,10 @@
 import 'dart:convert';
 
 import 'package:excel/excel.dart';
+import 'package:school_erp_server/src/repositories/user_repository.dart';
+import 'package:school_erp_server/src/services/fee_billing_service.dart';
+import 'package:school_erp_server/src/services/in_memory_fee_billing_service.dart';
+import 'package:school_erp_server/src/services/school_user_provisioning_service.dart';
 import 'package:school_erp_server/src/services/student_service.dart';
 
 class StudentBatchRowError {
@@ -36,104 +40,137 @@ class StudentBatchRegistrationResult {
       };
 }
 
-/// Generates and parses the system Excel template for batch student admission.
+class _BatchColumnSpec {
+  const _BatchColumnSpec(this.key, this.sample, this.required, this.note);
+  final String key;
+  final String sample;
+  final bool required;
+  final String note;
+}
+
+/// Generates and parses the full Excel enrollment template so one upload
+/// enrolls students across academics, parent & student portals, transport/boarding, and finance.
 class StudentBatchService {
-  StudentBatchService(this._studentService);
+  StudentBatchService(
+    this._studentService, {
+    SchoolUserProvisioningService? userProvisioning,
+    UserRepository? users,
+    Object? feeBilling,
+  })  : _userProvisioning = userProvisioning,
+        _users = users,
+        _feeBilling = feeBilling;
 
   final StudentService _studentService;
+  SchoolUserProvisioningService? _userProvisioning;
+  UserRepository? _users;
+  Object? _feeBilling;
+
+  void bindUserProvisioning(SchoolUserProvisioningService? service, {UserRepository? users}) {
+    _userProvisioning = service;
+    if (users != null) _users = users;
+  }
+
+  void bindFeeBilling(Object? feeBillingService) => _feeBilling = feeBillingService;
 
   static const templateFileName = 'student_batch_registration_template.xlsx';
   static const dataSheetName = 'Students';
 
-  static const _columns = <String>[
-    'admissionNo',
-    'firstName',
-    'middleName',
-    'lastName',
-    'gender',
-    'dateOfBirth',
-    'nationality',
-    'className',
-    'streamName',
-    'academicYear',
-    'studentType',
-    'religion',
-    'previousSchool',
-    'fatherFirstName',
-    'fatherLastName',
-    'fatherPhone',
-    'motherFirstName',
-    'motherLastName',
-    'motherPhone',
-    'guardianFirstName',
-    'guardianLastName',
-    'guardianPhone',
-    'guardianRelation',
-    'primaryContact',
-    'transferStatus',
-    'region',
-    'district',
-    'ward',
-    'address',
-    'nidaNumber',
-    'fatherNida',
-    'motherNida',
-    'healthNotes',
-    'transportRequired',
-    'route',
-    'pickupPoint',
+  static const List<_BatchColumnSpec> _schema = [
+    _BatchColumnSpec('admissionNo', '', false, 'Leave blank to auto-generate (ADM-YYYYMMDD-row-seq)'),
+    _BatchColumnSpec('firstName', 'Example', true, 'Student given name'),
+    _BatchColumnSpec('middleName', 'Middle', false, 'Optional middle name'),
+    _BatchColumnSpec('lastName', 'Student', true, 'Student surname'),
+    _BatchColumnSpec('gender', 'FEMALE', true, 'MALE or FEMALE'),
+    _BatchColumnSpec('dateOfBirth', '2010-05-15', true, 'YYYY-MM-DD'),
+    _BatchColumnSpec('nationality', 'Tanzanian', false, 'Defaults to Tanzanian if blank'),
+    _BatchColumnSpec('religion', 'Islam', false, 'Christianity, Islam, Hinduism, Traditional, Other'),
+    _BatchColumnSpec('nidaNumber', '', false, 'Optional student NIDA (20 digits)'),
+    _BatchColumnSpec('birthCertificateNo', '', false, 'Optional birth certificate number'),
+    _BatchColumnSpec('bloodGroup', '', false, 'Optional blood group (e.g. O+, A+)'),
+    _BatchColumnSpec('studentPhone', '', false, 'Optional student phone number'),
+    _BatchColumnSpec('studentEmail', 'example.student@school.tz', false, 'Optional student login email (creates Student Portal login automatically)'),
+    _BatchColumnSpec('academicUnit', '', false, 'LOWER or SECONDARY (auto-inferred from className if blank)'),
+    _BatchColumnSpec('division', '', false, 'PRE_PRIMARY, PRIMARY, SECONDARY, or A_LEVEL (auto-inferred if blank)'),
+    _BatchColumnSpec('className', 'Form 1', true, 'e.g. Pre-Primary, Standard I-VII, Form 1-6'),
+    _BatchColumnSpec('streamName', 'A', true, 'e.g. A, B, C, D'),
+    _BatchColumnSpec('academicYear', '2026', true, 'e.g. 2026 or 2025-2026'),
+    _BatchColumnSpec('admissionDate', '', false, 'YYYY-MM-DD (defaults to today if blank)'),
+    _BatchColumnSpec('studentType', 'DAY_SCHOLAR', true, 'DAY_SCHOLAR or BOARDING'),
+    _BatchColumnSpec('transferStatus', 'NO', false, 'NO or YES'),
+    _BatchColumnSpec('previousSchool', '', false, 'Required if transferStatus is YES'),
+    _BatchColumnSpec('previousSchoolHeadmasterPhone', '', false, 'Optional previous headmaster contact'),
+    _BatchColumnSpec('region', 'Dar es Salaam', false, 'Home region'),
+    _BatchColumnSpec('district', 'Kinondoni', false, 'Home district'),
+    _BatchColumnSpec('ward', '', false, 'Home ward'),
+    _BatchColumnSpec('address', '', false, 'Physical home address'),
+    _BatchColumnSpec('healthNotes', '', false, 'Allergies / medical notes for clinic'),
+    _BatchColumnSpec('emergencyContactName', '', false, 'Emergency contact full name'),
+    _BatchColumnSpec('emergencyContactPhone', '', false, 'Emergency contact phone'),
+    _BatchColumnSpec('emergencyContactRelation', '', false, 'Emergency contact relationship'),
+    _BatchColumnSpec('fatherFirstName', 'Hassan', false, 'Father given name'),
+    _BatchColumnSpec('fatherMiddleName', '', false, 'Father middle name'),
+    _BatchColumnSpec('fatherLastName', 'Juma', false, 'Father surname'),
+    _BatchColumnSpec('fatherOccupation', '', false, 'Father occupation'),
+    _BatchColumnSpec('fatherLivingStatus', 'ALIVE', false, 'ALIVE or DECEASED'),
+    _BatchColumnSpec('fatherPhone', '+255712345678', false, 'At least one parent/guardian phone required'),
+    _BatchColumnSpec('fatherEmail', 'hassan.family@example.tz', false, 'Parent email (auto-creates & links Parent Portal account)'),
+    _BatchColumnSpec('fatherNida', '', false, 'Optional father NIDA'),
+    _BatchColumnSpec('motherFirstName', 'Fatuma', false, 'Mother given name'),
+    _BatchColumnSpec('motherMiddleName', '', false, 'Mother middle name'),
+    _BatchColumnSpec('motherLastName', 'Juma', false, 'Mother surname'),
+    _BatchColumnSpec('motherOccupation', '', false, 'Mother occupation'),
+    _BatchColumnSpec('motherLivingStatus', 'ALIVE', false, 'ALIVE or DECEASED'),
+    _BatchColumnSpec('motherPhone', '+255712345679', false, 'Mother phone'),
+    _BatchColumnSpec('motherEmail', '', false, 'Mother email (creates Parent Portal account if primary)'),
+    _BatchColumnSpec('motherNida', '', false, 'Optional mother NIDA'),
+    _BatchColumnSpec('guardianFirstName', '', false, 'Guardian given name'),
+    _BatchColumnSpec('guardianMiddleName', '', false, 'Guardian middle name'),
+    _BatchColumnSpec('guardianLastName', '', false, 'Guardian surname'),
+    _BatchColumnSpec('guardianPhone', '', false, 'Guardian phone'),
+    _BatchColumnSpec('guardianEmail', '', false, 'Guardian email'),
+    _BatchColumnSpec('guardianNida', '', false, 'Optional guardian NIDA'),
+    _BatchColumnSpec('guardianRelation', '', false, 'Guardian relationship'),
+    _BatchColumnSpec('primaryContact', 'FATHER', false, 'FATHER, MOTHER, or GUARDIAN (used for primary parent portal login)'),
+    _BatchColumnSpec('transportRequired', 'NO', false, 'YES or NO (DAY_SCHOLAR only)'),
+    _BatchColumnSpec('route', '', false, 'Bus route when transportRequired is YES'),
+    _BatchColumnSpec('pickupPoint', '', false, 'Pickup stop when transportRequired is YES'),
+    _BatchColumnSpec('vehicle', '', false, 'Assigned vehicle / plate when transportRequired is YES'),
+    _BatchColumnSpec('driver', '', false, 'Assigned driver name when transportRequired is YES'),
+    _BatchColumnSpec('dormitory', '', false, 'Hostel/dormitory name when studentType is BOARDING'),
+    _BatchColumnSpec('room', '', false, 'Room label when studentType is BOARDING'),
+    _BatchColumnSpec('bed', '', false, 'Bed label when studentType is BOARDING'),
+    _BatchColumnSpec('feeLabel', 'Term I Tuition', false, 'Optional fee label (auto-matches active school Fee Structure if amount blank)'),
+    _BatchColumnSpec('feeAmountTzs', '', false, 'Optional tuition/fee amount in TZS to invoice immediately on upload'),
+    _BatchColumnSpec('feeTermLabel', 'Term I', false, 'Optional fee term label'),
+    _BatchColumnSpec('feeDueDate', '', false, 'Optional YYYY-MM-DD invoice due date'),
   ];
 
-  static const _requiredFields = {
-    'firstName',
-    'lastName',
-    'dateOfBirth',
-    'className',
-    'streamName',
-    'academicYear',
-    'studentType',
+  static final Set<String> _requiredFields = {
+    for (final col in _schema)
+      if (col.required) col.key,
   };
 
   List<int> generateTemplateBytes() {
     final excel = Excel.createExcel();
     excel.delete('Sheet1');
     final sheet = excel[dataSheetName];
-    sheet.appendRow(_columns.map(TextCellValue.new).toList());
-    sheet.appendRow([
-      TextCellValue(''),
-      TextCellValue('Example'),
-      TextCellValue('Middle'),
-      TextCellValue('Student'),
-      TextCellValue('FEMALE'),
-      TextCellValue('2010-05-15'),
-      TextCellValue('Tanzanian'),
-      TextCellValue('Form 1'),
-      TextCellValue('A'),
-      TextCellValue('2025–2026'),
-      TextCellValue('DAY_SCHOLAR'),
-      TextCellValue('Islam'),
-      TextCellValue(''),
-      TextCellValue('Hassan'),
-      TextCellValue('Juma'),
-      TextCellValue('+255712345678'),
-      TextCellValue('Fatuma'),
-      TextCellValue('Juma'),
-      TextCellValue('+255712345679'),
-      TextCellValue(''),
-      TextCellValue(''),
-      TextCellValue(''),
-      TextCellValue(''),
-      TextCellValue(''),
-      TextCellValue('NO'),
-      TextCellValue(''),
-      TextCellValue(''),
-    ]);
+    sheet.appendRow(_schema.map((c) => TextCellValue(c.key)).toList());
+    sheet.appendRow(_schema.map((c) => TextCellValue(c.sample)).toList());
 
     final instructions = excel['Instructions'];
-    instructions.appendRow([TextCellValue('Field'), TextCellValue('Required'), TextCellValue('Notes')]);
-    for (final line in _instructionLines) {
-      instructions.appendRow(line.map(TextCellValue.new).toList());
+    instructions.appendRow([TextCellValue('Column'), TextCellValue('Required'), TextCellValue('Notes')]);
+    for (final col in _schema) {
+      instructions.appendRow([
+        TextCellValue(col.key),
+        TextCellValue(col.required ? 'Yes' : 'No'),
+        TextCellValue(col.note),
+      ]);
     }
+    instructions.appendRow([
+      TextCellValue('AUTO-ENROLL'),
+      TextCellValue('Info'),
+      TextCellValue('Uploaded rows are auto-enrolled across Academics, Parent Portal, Student Portal (if studentEmail filled), Boarding/Transport, and Finance invoices. Delete row 2 (Example) before upload.'),
+    ]);
 
     final encoded = excel.encode();
     if (encoded == null) {
@@ -142,7 +179,11 @@ class StudentBatchService {
     return encoded;
   }
 
-  Future<StudentBatchRegistrationResult> registerFromExcelBytes(List<int> bytes) async {
+  Future<StudentBatchRegistrationResult> registerFromExcelBytes(
+    List<int> bytes, {
+    String schoolId = 'sch-1',
+    String approvedBy = 'batch-import',
+  }) async {
     final excel = Excel.decodeBytes(bytes);
     final sheet = excel.tables[dataSheetName] ?? excel.tables.values.firstOrNull;
     if (sheet == null || sheet.maxRows == 0) {
@@ -160,6 +201,8 @@ class StudentBatchService {
       throw ArgumentError('Template header row is missing required columns (firstName, lastName)');
     }
 
+    final schoolFeeStructures = await _listFeeStructures(schoolId);
+
     var created = 0;
     var failed = 0;
     var skipped = 0;
@@ -171,11 +214,7 @@ class StudentBatchService {
       final excelRowNumber = rowIndex + 1;
       final data = _rowToMap(row, headerIndex);
 
-      if (_isExampleRow(data)) {
-        skipped++;
-        continue;
-      }
-      if (_isEmptyRow(data)) {
+      if (_isExampleRow(data) || _isEmptyRow(data)) {
         skipped++;
         continue;
       }
@@ -206,9 +245,40 @@ class StudentBatchService {
 
       try {
         final payload = _buildRegistrationPayload(data, excelRowNumber);
-        final student = await _studentService.createStudent(payload);
+        final feeCharges = _resolveFeeCharges(data, schoolFeeStructures);
+        final outcome = await _studentService.enrollBatchStudent(
+          payload,
+          schoolId: schoolId,
+          approvedBy: approvedBy,
+          feeCharges: feeCharges,
+        );
+        final student = outcome.student;
+
+        final invoicesCreated = student.assignedFeeCharges.isNotEmpty
+            ? await _createInvoices(studentId: student.id, feeCharges: student.assignedFeeCharges)
+            : 0;
+
+        final studentAccountStatus = await _provisionStudentPortalAccount(
+          schoolId: schoolId,
+          studentId: student.id,
+          email: student.email,
+          fullName: student.fullName,
+        );
+
         created++;
-        items.add(student.toSummary().toJson());
+        items.add({
+          ...student.toSummary().toJson(),
+          'studentStatus': student.studentStatus,
+          'studentType': student.studentType,
+          'academicApprovalStatus': student.academicApprovalStatus,
+          'transportApprovalStatus': student.transportApprovalStatus,
+          'boardingApprovalStatus': student.boardingApprovalStatus,
+          'financeApprovalStatus': student.financeApprovalStatus,
+          'parentAccountStatus': outcome.parentAccount?.status ?? 'skipped_no_email',
+          if (outcome.parentAccount?.email != null) 'parentEmail': outcome.parentAccount!.email,
+          'studentAccountStatus': studentAccountStatus,
+          'invoicesCreated': invoicesCreated,
+        });
       } catch (e) {
         failed++;
         errors.add(StudentBatchRowError(
@@ -227,11 +297,125 @@ class StudentBatchService {
     );
   }
 
-  Future<StudentBatchRegistrationResult> registerFromBase64(String fileBase64) async {
+  Future<StudentBatchRegistrationResult> registerFromBase64(
+    String fileBase64, {
+    String schoolId = 'sch-1',
+    String approvedBy = 'batch-import',
+  }) async {
     final trimmed = fileBase64.trim();
     if (trimmed.isEmpty) throw ArgumentError('fileBase64 is required');
     final bytes = base64Decode(trimmed);
-    return registerFromExcelBytes(bytes);
+    return registerFromExcelBytes(bytes, schoolId: schoolId, approvedBy: approvedBy);
+  }
+
+  Future<List<Map<String, dynamic>>> _listFeeStructures(String schoolId) async {
+    final svc = _feeBilling;
+    if (svc is FeeBillingService) return svc.listFeeStructures(schoolId);
+    if (svc is InMemoryFeeBillingService) return svc.listFeeStructures(schoolId);
+    return const [];
+  }
+
+  Future<int> _createInvoices({
+    required String studentId,
+    required List<Map<String, dynamic>> feeCharges,
+  }) async {
+    final svc = _feeBilling;
+    if (svc is FeeBillingService) {
+      return svc.createInvoicesForStudentCharges(studentId: studentId, feeCharges: feeCharges);
+    }
+    if (svc is InMemoryFeeBillingService) {
+      return svc.createInvoicesForStudentCharges(studentId: studentId, feeCharges: feeCharges);
+    }
+    return 0;
+  }
+
+  Future<String> _provisionStudentPortalAccount({
+    required String schoolId,
+    required String studentId,
+    required String? email,
+    required String fullName,
+  }) async {
+    final cleanEmail = (email ?? '').trim().toLowerCase();
+    if (cleanEmail.isEmpty || !cleanEmail.contains('@') || _userProvisioning == null) {
+      return 'skipped_no_email';
+    }
+    try {
+      final existing = await _users?.findByEmail(cleanEmail);
+      if (existing != null) {
+        if (!existing.roleCodes.contains('student')) {
+          await _users?.assignRole(existing.id, 'student');
+        }
+        return 'linked';
+      }
+      await _userProvisioning!.provision(
+        schoolId: schoolId,
+        email: cleanEmail,
+        fullName: fullName,
+        roleCode: 'student',
+      );
+      return 'created';
+    } catch (_) {
+      return 'skipped_error';
+    }
+  }
+
+  List<Map<String, dynamic>> _resolveFeeCharges(
+    Map<String, String> data,
+    List<Map<String, dynamic>> schoolFeeStructures,
+  ) {
+    final dueDate = (data['feeDueDate'] ?? '').trim().isNotEmpty
+        ? data['feeDueDate']!.trim()
+        : DateTime.now().toUtc().add(const Duration(days: 30)).toIso8601String().substring(0, 10);
+    final rawAmount = (data['feeAmountTzs'] ?? '').trim().replaceAll(',', '');
+    final explicitAmount = double.tryParse(rawAmount) ?? 0;
+
+    if (explicitAmount > 0) {
+      final label = (data['feeLabel'] ?? '').trim().isNotEmpty
+          ? data['feeLabel']!.trim()
+          : 'Tuition Fee';
+      final termLabel = (data['feeTermLabel'] ?? '').trim().isNotEmpty
+          ? data['feeTermLabel']!.trim()
+          : 'Term I';
+      return [
+        {
+          'label': label,
+          'chargeType': 'TERM',
+          'termLabel': termLabel,
+          'totalAmount': explicitAmount,
+          'installments': [
+            {'label': '$label ($termLabel)', 'amount': explicitAmount, 'dueDate': dueDate},
+          ],
+        },
+      ];
+    }
+
+    final cls = (data['className'] ?? '').trim().toLowerCase();
+    final stType = _normalizeStudentType(data['studentType'] ?? '').toLowerCase();
+    final matched = <Map<String, dynamic>>[];
+
+    for (final s in schoolFeeStructures) {
+      final status = '${s['status'] ?? 'ACTIVE'}'.toUpperCase();
+      if (status != 'ACTIVE') continue;
+      final sCls = '${s['class_name'] ?? s['className'] ?? ''}'.trim().toLowerCase();
+      final sType = '${s['student_type'] ?? s['studentType'] ?? ''}'.trim().toLowerCase();
+      if (sCls.isNotEmpty && sCls != cls) continue;
+      if (sType.isNotEmpty && sType != stType) continue;
+      final amt = double.tryParse('${s['amount_tzs'] ?? s['amountTzs'] ?? 0}') ?? 0;
+      if (amt <= 0) continue;
+      final label = '${s['name'] ?? 'School Fee'}';
+      final term = '${s['term_label'] ?? s['termLabel'] ?? 'Term I'}';
+      matched.add({
+        'feeStructureId': s['id'],
+        'label': label,
+        'chargeType': 'TERM',
+        'termLabel': term,
+        'totalAmount': amt,
+        'installments': [
+          {'label': '$label ($term)', 'amount': amt, 'dueDate': dueDate},
+        ],
+      });
+    }
+    return matched;
   }
 
   Map<String, String> _rowToMap(List<Data?> row, Map<String, int> headerIndex) {
@@ -249,17 +433,25 @@ class StudentBatchService {
     final admissionNo = data['admissionNo']?.trim() ?? '';
     final transportRequired = _parseYesNo(data['transportRequired'] ?? '');
     final primaryContact = _resolvePrimaryContact(data);
+    final studentType = _normalizeStudentType(data['studentType'] ?? '');
 
     return {
-      if (admissionNo.isNotEmpty) 'admissionNo': admissionNo,
-      if (admissionNo.isEmpty) 'admissionNo': _generatedAdmissionNo(rowNumber),
+      'admissionNo': admissionNo.isNotEmpty ? admissionNo : _generatedAdmissionNo(rowNumber),
       'firstName': data['firstName'] ?? '',
       if ((data['middleName'] ?? '').isNotEmpty) 'middleName': data['middleName'],
       'lastName': data['lastName'] ?? '',
       'gender': _normalizeGender(data['gender'] ?? ''),
       'dateOfBirth': data['dateOfBirth'] ?? '',
       'nationality': (data['nationality'] ?? '').isNotEmpty ? data['nationality'] : 'Tanzanian',
+      if ((data['religion'] ?? '').isNotEmpty) 'religion': data['religion'],
       if ((data['nidaNumber'] ?? '').isNotEmpty) 'nidaNumber': data['nidaNumber'],
+      if ((data['birthCertificateNo'] ?? '').isNotEmpty) 'birthCertificateNo': data['birthCertificateNo'],
+      if ((data['bloodGroup'] ?? '').isNotEmpty) 'bloodGroup': data['bloodGroup'],
+      if ((data['studentPhone'] ?? '').isNotEmpty) 'phone': data['studentPhone'],
+      if ((data['studentEmail'] ?? '').isNotEmpty) 'email': data['studentEmail'],
+      if ((data['academicUnit'] ?? '').isNotEmpty) 'academicUnit': data['academicUnit'],
+      if ((data['division'] ?? '').isNotEmpty) 'division': data['division'],
+      if ((data['admissionDate'] ?? '').isNotEmpty) 'admissionDate': data['admissionDate'],
       if ((data['address'] ?? '').isNotEmpty) 'address': data['address'],
       if ((data['region'] ?? '').isNotEmpty) 'region': data['region'],
       if ((data['district'] ?? '').isNotEmpty) 'district': data['district'],
@@ -267,35 +459,66 @@ class StudentBatchService {
       'className': data['className'] ?? '',
       'streamName': data['streamName'] ?? '',
       'academicYear': data['academicYear'] ?? '',
-      'studentType': _normalizeStudentType(data['studentType'] ?? ''),
+      'studentType': studentType,
       'transferStatus': (data['transferStatus'] ?? '').isNotEmpty ? data['transferStatus'] : 'NOT_APPLICABLE',
-      'primaryContact': primaryContact,
-      if ((data['religion'] ?? '').isNotEmpty) 'religion': data['religion'],
       if ((data['previousSchool'] ?? '').isNotEmpty) 'previousSchool': data['previousSchool'],
+      if ((data['previousSchoolHeadmasterPhone'] ?? '').isNotEmpty)
+        'previousSchoolHeadmasterPhone': data['previousSchoolHeadmasterPhone'],
+      'primaryContact': primaryContact,
       if ((data['fatherFirstName'] ?? '').isNotEmpty) 'fatherFirstName': data['fatherFirstName'],
+      if ((data['fatherMiddleName'] ?? '').isNotEmpty) 'fatherMiddleName': data['fatherMiddleName'],
       if ((data['fatherLastName'] ?? '').isNotEmpty) 'fatherLastName': data['fatherLastName'],
+      if ((data['fatherOccupation'] ?? '').isNotEmpty) 'fatherOccupation': data['fatherOccupation'],
+      if ((data['fatherLivingStatus'] ?? '').isNotEmpty) 'fatherLivingStatus': data['fatherLivingStatus'],
       if ((data['fatherPhone'] ?? '').isNotEmpty) 'fatherPhone': data['fatherPhone'],
+      if ((data['fatherEmail'] ?? '').isNotEmpty) 'fatherEmail': data['fatherEmail'],
       if ((data['fatherNida'] ?? '').isNotEmpty) 'fatherNida': data['fatherNida'],
       if ((data['motherFirstName'] ?? '').isNotEmpty) 'motherFirstName': data['motherFirstName'],
+      if ((data['motherMiddleName'] ?? '').isNotEmpty) 'motherMiddleName': data['motherMiddleName'],
       if ((data['motherLastName'] ?? '').isNotEmpty) 'motherLastName': data['motherLastName'],
+      if ((data['motherOccupation'] ?? '').isNotEmpty) 'motherOccupation': data['motherOccupation'],
+      if ((data['motherLivingStatus'] ?? '').isNotEmpty) 'motherLivingStatus': data['motherLivingStatus'],
       if ((data['motherPhone'] ?? '').isNotEmpty) 'motherPhone': data['motherPhone'],
+      if ((data['motherEmail'] ?? '').isNotEmpty) 'motherEmail': data['motherEmail'],
       if ((data['motherNida'] ?? '').isNotEmpty) 'motherNida': data['motherNida'],
       if ((data['guardianFirstName'] ?? '').isNotEmpty) 'guardianFirstName': data['guardianFirstName'],
+      if ((data['guardianMiddleName'] ?? '').isNotEmpty) 'guardianMiddleName': data['guardianMiddleName'],
       if ((data['guardianLastName'] ?? '').isNotEmpty) 'guardianLastName': data['guardianLastName'],
       if ((data['guardianPhone'] ?? '').isNotEmpty) 'guardianPhone': data['guardianPhone'],
+      if ((data['guardianEmail'] ?? '').isNotEmpty) 'guardianEmail': data['guardianEmail'],
+      if ((data['guardianNida'] ?? '').isNotEmpty) 'guardianNida': data['guardianNida'],
       if ((data['guardianRelation'] ?? '').isNotEmpty) 'guardianRelation': data['guardianRelation'],
       if ((data['healthNotes'] ?? '').isNotEmpty) 'healthNotes': data['healthNotes'],
+      if ((data['emergencyContactName'] ?? '').isNotEmpty) 'emergencyContactName': data['emergencyContactName'],
+      if ((data['emergencyContactPhone'] ?? '').isNotEmpty) 'emergencyContactPhone': data['emergencyContactPhone'],
+      if ((data['emergencyContactRelation'] ?? '').isNotEmpty)
+        'emergencyContactRelation': data['emergencyContactRelation'],
       'transportRequired': transportRequired,
-      if (transportRequired && (data['route'] ?? '').isNotEmpty) 'route': data['route'],
-      if (transportRequired && (data['pickupPoint'] ?? '').isNotEmpty) 'pickupPoint': data['pickupPoint'],
+      if (transportRequired && (data['route'] ?? '').isNotEmpty) ...{
+        'route': data['route'],
+        'assignedTransportRoute': data['route'],
+      },
+      if (transportRequired && (data['pickupPoint'] ?? '').isNotEmpty) ...{
+        'pickupPoint': data['pickupPoint'],
+        'assignedTransportPickupPoint': data['pickupPoint'],
+      },
+      if (transportRequired && (data['vehicle'] ?? '').isNotEmpty) 'assignedTransportVehicle': data['vehicle'],
+      if (transportRequired && (data['driver'] ?? '').isNotEmpty) 'assignedTransportDriver': data['driver'],
+      if (studentType == 'BOARDING' && (data['dormitory'] ?? '').isNotEmpty) 'assignedDormitory': data['dormitory'],
+      if (studentType == 'BOARDING' && (data['room'] ?? '').isNotEmpty) 'assignedRoom': data['room'],
+      if (studentType == 'BOARDING' && (data['bed'] ?? '').isNotEmpty) 'assignedBed': data['bed'],
     };
   }
 
   static String _resolvePrimaryContact(Map<String, String> data) {
     final explicit = (data['primaryContact'] ?? '').trim().toUpperCase();
     if (explicit == 'FATHER' || explicit == 'MOTHER' || explicit == 'GUARDIAN') return explicit;
-    if ((data['fatherPhone'] ?? '').trim().isNotEmpty) return 'FATHER';
-    if ((data['motherPhone'] ?? '').trim().isNotEmpty) return 'MOTHER';
+    if ((data['fatherPhone'] ?? '').trim().isNotEmpty || (data['fatherEmail'] ?? '').trim().isNotEmpty) {
+      return 'FATHER';
+    }
+    if ((data['motherPhone'] ?? '').trim().isNotEmpty || (data['motherEmail'] ?? '').trim().isNotEmpty) {
+      return 'MOTHER';
+    }
     return 'GUARDIAN';
   }
 
@@ -320,8 +543,8 @@ class StudentBatchService {
       value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 
   static String? _canonicalField(String normalizedHeader) {
-    for (final column in _columns) {
-      if (_normalizeHeader(column) == normalizedHeader) return column;
+    for (final column in _schema) {
+      if (_normalizeHeader(column.key) == normalizedHeader) return column.key;
     }
     return null;
   }
@@ -365,29 +588,6 @@ class StudentBatchService {
     if (text.startsWith('StateError: ')) return text.substring('StateError: '.length);
     return text;
   }
-
-  static final _instructionLines = <List<String>>[
-    ['admissionNo', 'No', 'Leave blank to auto-generate (ADM-YYYYMMDD-row-seq)'],
-    ['firstName', 'Yes', 'Student given name'],
-    ['middleName', 'No', 'Optional middle name'],
-    ['lastName', 'Yes', 'Student surname'],
-    ['gender', 'Yes', 'MALE or FEMALE'],
-    ['dateOfBirth', 'No', 'YYYY-MM-DD'],
-    ['nationality', 'No', 'Defaults to Tanzanian if blank'],
-    ['className', 'Yes', 'Form 1, Form 2, Form 3, Form 4, Form 5, Form 6'],
-    ['streamName', 'Yes', 'A, B, C, or D'],
-    ['academicYear', 'Yes', 'e.g. 2025–2026'],
-    ['studentType', 'Yes', 'DAY_SCHOLAR or BOARDING'],
-    ['religion', 'No', 'Christianity, Islam, Hinduism, Traditional, Other'],
-    ['previousSchool', 'No', 'Previous school name if transfer'],
-    ['fatherFirstName / fatherLastName / fatherPhone', 'No', 'Parent contact details'],
-    ['motherFirstName / motherLastName / motherPhone', 'No', 'Parent contact details'],
-    ['guardianFirstName / guardianLastName / guardianPhone / guardianRelation', 'No', 'Guardian if applicable'],
-    ['healthNotes', 'No', 'Medical notes for clinic'],
-    ['transportRequired', 'No', 'YES or NO'],
-    ['route / pickupPoint', 'No', 'Required when transportRequired is YES'],
-    ['', '', 'Delete the sample row (row 2) before uploading your data'],
-  ];
 }
 
 extension<T> on Iterable<T> {

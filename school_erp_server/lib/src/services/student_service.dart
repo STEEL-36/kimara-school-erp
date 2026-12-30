@@ -90,6 +90,118 @@ class StudentService {
     return StudentAdmissionOutcome(student: created, parentAccount: parentAccount);
   }
 
+  /// Creates and immediately auto-enrolls a student from a completed batch upload
+  /// across academics, parent portal, transport/boarding (when applicable), and finance.
+  Future<StudentAdmissionOutcome> enrollBatchStudent(
+    Map<String, dynamic> body, {
+    required String schoolId,
+    required String approvedBy,
+    List<Map<String, dynamic>> feeCharges = const [],
+  }) async {
+    final id = body['id'] as String? ?? 'std-${DateTime.now().millisecondsSinceEpoch}';
+    final base = StudentRegistration.fromJson({...body, 'id': id, 'schoolId': schoolId});
+    if (base.admissionNo.isEmpty) throw ArgumentError('admissionNo is required');
+    if (base.firstName.isEmpty || base.lastName.isEmpty) {
+      throw ArgumentError('firstName and lastName are required');
+    }
+    if (base.className.isEmpty) throw ArgumentError('className is required');
+    if (base.streamName.isEmpty) throw ArgumentError('streamName is required');
+    if (base.academicYear.isEmpty) throw ArgumentError('academicYear is required');
+    if (base.dateOfBirth == null || base.dateOfBirth!.isEmpty) {
+      throw ArgumentError('dateOfBirth is required');
+    }
+    if (base.gender.isEmpty) throw ArgumentError('gender is required');
+    if (base.nationality == null || base.nationality!.trim().isEmpty || base.nationality == 'Other') {
+      throw ArgumentError('nationality is required');
+    }
+    final isTransfer = base.transferStatus != null &&
+        base.transferStatus!.isNotEmpty &&
+        base.transferStatus != 'NOT_APPLICABLE';
+    if (isTransfer && (base.previousSchool == null || base.previousSchool!.trim().isEmpty)) {
+      throw ArgumentError('previousSchool is required for transfer students');
+    }
+    _validateNidaFields(base);
+
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final isBoarding = base.studentType == 'BOARDING';
+    final isDayTransport = !isBoarding && base.transportRequired;
+    final normalizedFees = feeCharges.isNotEmpty ? _normalizeFeeCharges(feeCharges) : const <Map<String, dynamic>>[];
+
+    final inferredUnit = (body['academicUnit'] as String? ?? '').trim().isNotEmpty
+        ? (body['academicUnit'] as String).trim().toUpperCase()
+        : _inferAcademicUnit(base.className);
+    final inferredDivision = (body['division'] as String? ?? '').trim().isNotEmpty
+        ? (body['division'] as String).trim().toUpperCase()
+        : _inferDivision(base.className);
+
+    final registration = StudentRegistration.fromJson({
+      ..._normalizeNidaInJson(base.toJson()),
+      'schoolId': schoolId,
+      'academicUnit': inferredUnit,
+      'division': inferredDivision,
+      'boardingStatus': isBoarding ? 'BOARDING' : 'DAY',
+      if (base.primaryContact == null || base.primaryContact!.isEmpty) 'primaryContact': 'FATHER',
+      'studentStatus': 'ACTIVE',
+      'academicApprovalStatus': 'ACCEPTED',
+      'academicApprovedBy': approvedBy,
+      'academicApprovedAt': nowIso,
+      'transportApprovalStatus': isDayTransport ? 'ACCEPTED' : 'NOT_APPLICABLE',
+      if (isDayTransport) ...{
+        'assignedTransportRoute': (base.assignedTransportRoute ?? base.route ?? '').trim().isNotEmpty
+            ? (base.assignedTransportRoute ?? base.route)
+            : 'DEFAULT_ROUTE',
+        'assignedTransportPickupPoint': base.assignedTransportPickupPoint ?? base.pickupPoint,
+        'assignedTransportVehicle': (base.assignedTransportVehicle ?? '').trim().isNotEmpty
+            ? base.assignedTransportVehicle
+            : 'PENDING_VEHICLE',
+        'assignedTransportDriver': (base.assignedTransportDriver ?? '').trim().isNotEmpty
+            ? base.assignedTransportDriver
+            : 'ASSIGNED_BY_BATCH',
+        'transportApprovedBy': approvedBy,
+        'transportApprovedAt': nowIso,
+      },
+      'boardingApprovalStatus': isBoarding ? 'ACCEPTED' : 'NOT_APPLICABLE',
+      if (isBoarding) ...{
+        'assignedDormitory': (base.assignedDormitory ?? '').trim().isNotEmpty
+            ? base.assignedDormitory
+            : 'General Boarding',
+        'assignedRoom': (base.assignedRoom ?? '').trim().isNotEmpty ? base.assignedRoom : 'TBD',
+        'assignedBed': (base.assignedBed ?? '').trim().isNotEmpty ? base.assignedBed : 'TBD',
+        'boardingApprovedBy': approvedBy,
+        'boardingApprovedAt': nowIso,
+      },
+      'financeApprovalStatus': 'ACCEPTED',
+      'financeApprovedBy': approvedBy,
+      'financeApprovedAt': nowIso,
+      'assignedFeeCharges': normalizedFees,
+    });
+    final created = await _repository.createStudent(registration);
+    final parentAccount = await _ensureParentAccount(created);
+    return StudentAdmissionOutcome(student: created, parentAccount: parentAccount);
+  }
+
+  static String _inferAcademicUnit(String className) {
+    final lower = className.toLowerCase();
+    if (lower.contains('form') || lower.contains('secondary') || lower.contains('o-level') || lower.contains('a-level')) {
+      return 'SECONDARY';
+    }
+    return 'LOWER';
+  }
+
+  static String _inferDivision(String className) {
+    final lower = className.toLowerCase();
+    if (lower.contains('pre') || lower.contains('nursery') || lower.contains('baby') || lower.contains('kg')) {
+      return 'PRE_PRIMARY';
+    }
+    if (lower.contains('form 5') || lower.contains('form 6') || lower.contains('form v') || lower.contains('a-level')) {
+      return 'A_LEVEL';
+    }
+    if (lower.contains('form')) {
+      return 'SECONDARY';
+    }
+    return 'PRIMARY';
+  }
+
   Future<ParentProvisionResult?> _ensureParentAccount(StudentRegistration student) async {
     final provisioning = _parentProvisioning;
     if (provisioning == null) return null;

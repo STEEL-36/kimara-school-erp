@@ -140,4 +140,42 @@ class InMemoryFeeBillingService {
         reason: reason,
         status: status,
       );
+
+  /// Creates one invoice per installment when a student is enrolled with fee charges.
+  Future<int> createInvoicesForStudentCharges({
+    required String studentId,
+    required List<Map<String, dynamic>> feeCharges,
+  }) async {
+    var created = 0;
+    var seq = 0;
+    if (_finance is InMemoryFinanceRepository) {
+      final student = await _students.getStudent(studentId);
+      final studentName = student?.fullName ?? studentId;
+      final invoices = <InvoiceSummary>[];
+      for (final charge in feeCharges) {
+        final chargeId = charge['id'] as String? ?? 'charge';
+        final installments = charge['installments'] as List<dynamic>? ?? [];
+        for (final rawInst in installments) {
+          final inst = Map<String, dynamic>.from(rawInst as Map);
+          final amount = (inst['amount'] as num?)?.toDouble() ?? 0;
+          if (amount <= 0) continue;
+          seq++;
+          invoices.add(
+            InvoiceSummary(
+              id: 'inv-adm-$studentId-$chargeId-$seq',
+              invoiceNo: 'INV-${DateTime.now().year}-ADM-${studentId.hashCode.abs()}-$seq',
+              studentId: studentId,
+              studentName: studentName,
+              amountDue: amount,
+              amountPaid: 0,
+              status: 'PENDING',
+            ),
+          );
+          created++;
+        }
+      }
+      InMemoryFinanceRepository.mergeInvoices(invoices);
+    }
+    return created;
+  }
 }

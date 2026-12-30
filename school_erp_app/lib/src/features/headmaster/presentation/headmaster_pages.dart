@@ -43,6 +43,11 @@ class HeadmasterAdmissionsPage extends ConsumerWidget {
           icon: const Icon(Icons.person_add_outlined, size: 18),
           label: Text(l10n.admitStudentAction),
         ),
+        FilledButton.tonalIcon(
+          onPressed: () => context.go('/students/batch'),
+          icon: const Icon(Icons.upload_file_outlined, size: 18),
+          label: Text(l10n.batchRegistration),
+        ),
       ],
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -180,6 +185,18 @@ class _HeadmasterStudentsPageState extends ConsumerState<HeadmasterStudentsPage>
     return ErpPageScaffold(
       title: l10n.hmStudentsTitle,
       subtitle: l10n.hmStudentsSubtitle,
+      actions: [
+        FilledButton.icon(
+          onPressed: () => context.go('/students/batch'),
+          icon: const Icon(Icons.upload_file_outlined, size: 18),
+          label: Text(l10n.batchRegistration),
+        ),
+        FilledButton.tonalIcon(
+          onPressed: () => context.go('/students/admit'),
+          icon: const Icon(Icons.person_add_alt_1, size: 18),
+          label: Text(l10n.addStudent),
+        ),
+      ],
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

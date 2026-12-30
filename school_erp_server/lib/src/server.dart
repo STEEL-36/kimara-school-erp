@@ -837,6 +837,8 @@ class SchoolErpServer {
       _messageDelivery = MessageDeliveryService(_env);
     }
     _parentProvisioningService.bindMessageDelivery(_messageDelivery);
+    _studentBatchService.bindUserProvisioning(_schoolUserProvisioning, users: _userRepository);
+    _studentBatchService.bindFeeBilling(_feeBillingService);
     _schoolAdminProvisioning.bindMessageDelivery(_messageDelivery);
     _schoolUserProvisioning.bindMessageDelivery(_messageDelivery);
     _automationService.bindMessageDelivery(_messageDelivery);
@@ -1447,7 +1449,11 @@ class SchoolErpServer {
           final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
           final fileBase64 = data['fileBase64'] as String? ?? '';
           try {
-            final result = await _studentBatchService.registerFromBase64(fileBase64);
+            final result = await _studentBatchService.registerFromBase64(
+              fileBase64,
+              schoolId: tenant.activeSchoolId,
+              approvedBy: tenant.userId,
+            );
             if (result.created > 0) {
               await _recordAuditEvent(
                 actorUserId: tenant.userId,

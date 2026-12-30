@@ -34,6 +34,11 @@ class StudentsPage extends ConsumerWidget {
       subtitle: l10n.studentsDirectorySubtitle,
       showBack: true,
       actions: [
+        FilledButton.icon(
+          onPressed: () => context.go('/students/batch'),
+          icon: const Icon(Icons.upload_file_outlined, size: 18),
+          label: Text(l10n.batchRegistration),
+        ),
         FilledButton.tonalIcon(
           onPressed: () => context.go('/students/admit'),
           icon: const Icon(Icons.person_add_alt_1, size: 18),
