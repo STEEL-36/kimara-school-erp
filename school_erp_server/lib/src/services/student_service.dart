@@ -544,6 +544,7 @@ class StudentService {
     required String studentId,
     required List<Map<String, dynamic>> feeCharges,
     required String approvedBy,
+    String? bankControlNumber,
   }) async {
     final current = await _requireStudent(studentId);
     if (!current.departmentsReadyForFinance) {
@@ -556,8 +557,10 @@ class StudentService {
       throw ArgumentError('At least one fee charge is required');
     }
     final normalized = _normalizeFeeCharges(feeCharges);
+    final trimmedCtrl = bankControlNumber?.trim();
     final updated = StudentRegistration.fromJson({
       ...current.toJson(),
+      if (trimmedCtrl != null && trimmedCtrl.isNotEmpty) 'bankControlNumber': trimmedCtrl,
       'assignedFeeCharges': normalized,
       'financeApprovalStatus': 'ACCEPTED',
       'financeApprovedBy': approvedBy,
@@ -572,6 +575,27 @@ class StudentService {
     final saved = await _repository.saveStudent(updated);
     await _ensureParentAccount(saved);
     return saved;
+  }
+
+  /// Chief Accountant assigns or updates a student's permanent bank control number.
+  Future<StudentRegistration> assignStudentControlNumber({
+    required String studentId,
+    required String schoolId,
+    required String bankControlNumber,
+  }) async {
+    final trimmedCtrl = bankControlNumber.trim();
+    if (trimmedCtrl.isEmpty) {
+      throw ArgumentError('bankControlNumber is required');
+    }
+    final current = await _requireStudent(studentId);
+    if (schoolId.isNotEmpty && current.schoolId.isNotEmpty && current.schoolId != schoolId) {
+      throw StateError('Student not found in active school');
+    }
+    final updated = StudentRegistration.fromJson({
+      ...current.toJson(),
+      'bankControlNumber': trimmedCtrl,
+    });
+    return _repository.saveStudent(updated);
   }
 
   List<Map<String, dynamic>> _normalizeFeeCharges(List<Map<String, dynamic>> raw) {

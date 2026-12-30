@@ -675,12 +675,32 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
                   icon: const Icon(Icons.account_balance_wallet_outlined),
                   label: const Text('Reconcile Bank / Control No.'),
                 ),
-              if (_flag('canManageFeeStructuresAndWaivers'))
+              if (_flag('canManageFeeStructuresAndWaivers')) ...[
+                OutlinedButton.icon(
+                  onPressed: () => context.push('/finance/pending-admissions'),
+                  icon: const Icon(Icons.how_to_reg_outlined),
+                  label: const Text('Pending Fee Assignment'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _openTwoFieldDialog(
+                    title: 'Assign Student Bank Control No.',
+                    label1: 'Student ID',
+                    label2: 'Permanent Bank Control Number',
+                    onSave: (studentId, ctrlNo) => _postAction(
+                      '/api/v1/finance/students/$studentId/control-number',
+                      {'bankControlNumber': ctrlNo},
+                      'Permanent control number saved on student profile',
+                    ),
+                  ),
+                  icon: const Icon(Icons.confirmation_number_outlined),
+                  label: const Text('Assign Control No.'),
+                ),
                 OutlinedButton.icon(
                   onPressed: () => context.push('/finance/scholarships'),
                   icon: const Icon(Icons.discount_outlined),
                   label: const Text('Fee Waivers & Structures'),
                 ),
+              ],
               if (_flag('canProcessPayroll'))
                 OutlinedButton.icon(
                   onPressed: () => context.push('/hr/payroll'),

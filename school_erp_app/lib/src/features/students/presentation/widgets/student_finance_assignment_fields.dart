@@ -12,10 +12,12 @@ class StudentFinanceAssignmentFields extends ConsumerStatefulWidget {
     super.key,
     required this.student,
     required this.onChargesChanged,
+    this.onControlNumberChanged,
   });
 
   final StudentDetail student;
   final ValueChanged<List<Map<String, dynamic>>> onChargesChanged;
+  final ValueChanged<String>? onControlNumberChanged;
 
   @override
   ConsumerState<StudentFinanceAssignmentFields> createState() => _StudentFinanceAssignmentFieldsState();
@@ -23,12 +25,20 @@ class StudentFinanceAssignmentFields extends ConsumerStatefulWidget {
 
 class _StudentFinanceAssignmentFieldsState extends ConsumerState<StudentFinanceAssignmentFields> {
   final _charges = <_FeeChargeDraft>[];
+  late final TextEditingController _controlNoCtrl;
 
   @override
   void initState() {
     super.initState();
+    _controlNoCtrl = TextEditingController(text: widget.student.bankControlNumber ?? '');
     _charges.add(_FeeChargeDraft.installment());
     _emit();
+  }
+
+  @override
+  void dispose() {
+    _controlNoCtrl.dispose();
+    super.dispose();
   }
 
   void _emit() {
@@ -42,6 +52,16 @@ class _StudentFinanceAssignmentFieldsState extends ConsumerState<StudentFinanceA
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _StudentInfoCard(student: widget.student),
+        const SizedBox(height: AppSpacing.lg),
+        TextFormField(
+          controller: _controlNoCtrl,
+          decoration: const InputDecoration(
+            labelText: 'Permanent Bank Control Number (Optional)',
+            hintText: 'Bank-issued control number for fee installments',
+            prefixIcon: Icon(Icons.confirmation_number_outlined),
+          ),
+          onChanged: (v) => widget.onControlNumberChanged?.call(v),
+        ),
         const SizedBox(height: AppSpacing.lg),
         Text(context.l10n.sfafAssignFees, style: Theme.of(context).textTheme.titleSmall),
         const SizedBox(height: AppSpacing.sm),

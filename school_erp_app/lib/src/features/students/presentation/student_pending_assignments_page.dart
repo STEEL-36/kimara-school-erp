@@ -146,6 +146,7 @@ class _AssignmentDialogState extends ConsumerState<_AssignmentDialog> {
   String? _dormitory;
   final _roomCtrl = TextEditingController();
   final _bedCtrl = TextEditingController();
+  final _bankControlNoCtrl = TextEditingController();
   List<Map<String, dynamic>> _feeCharges = [];
 
   @override
@@ -154,6 +155,7 @@ class _AssignmentDialogState extends ConsumerState<_AssignmentDialog> {
     _className = widget.student.className.isNotEmpty ? widget.student.className : _className;
     _streamName = widget.student.streamName.isNotEmpty ? widget.student.streamName : _streamName;
     _pickupCtrl.text = widget.student.pickupPoint ?? '';
+    _bankControlNoCtrl.text = widget.student.bankControlNumber ?? '';
   }
 
   @override
@@ -161,6 +163,7 @@ class _AssignmentDialogState extends ConsumerState<_AssignmentDialog> {
     _pickupCtrl.dispose();
     _roomCtrl.dispose();
     _bedCtrl.dispose();
+    _bankControlNoCtrl.dispose();
     super.dispose();
   }
 
@@ -218,6 +221,7 @@ class _AssignmentDialogState extends ConsumerState<_AssignmentDialog> {
             studentId: widget.student.id,
             feeCharges: _feeCharges,
             roleHeader: role,
+            bankControlNumber: _bankControlNoCtrl.text.trim(),
           );
           ref.invalidate(invoicesProvider);
       }
@@ -255,6 +259,7 @@ class _AssignmentDialogState extends ConsumerState<_AssignmentDialog> {
               StudentAssignmentArea.finance => StudentFinanceAssignmentFields(
                   student: widget.student,
                   onChargesChanged: (charges) => _feeCharges = charges,
+                  onControlNumberChanged: (ctrl) => _bankControlNoCtrl.text = ctrl,
                 ),
             },
           ),

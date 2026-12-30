@@ -19,6 +19,7 @@ import 'package:school_erp_server/src/services/enterprise_suite_service.dart';
 import 'package:school_erp_server/src/services/finance_service.dart';
 import 'package:school_erp_server/src/services/hr_service.dart';
 import 'package:school_erp_server/src/services/rbac_service.dart';
+import 'package:school_erp_server/src/services/student_service.dart';
 import 'package:school_erp_server/src/services/workflow_action_service.dart';
 import 'package:school_erp_server/src/services/workflow_transition_service.dart';
 import 'package:school_erp_server/src/tenant/tenant_context.dart';
@@ -276,6 +277,62 @@ void main() {
       expect(inv1.status, 'PAID');
       expect(inv2.amountPaid, 50000.0);
       expect(inv2.status, 'PARTIAL');
+
+      // Chief Accountant assigns permanent control number during admission finance step (assignFinance)
+      final studentSvc = StudentService(studentRepo);
+      await studentRepo.createStudent(
+        StudentRegistration(
+          id: 'std-adm-ctrl',
+          schoolId: schoolId,
+          admissionNo: 'ADM-CTRL-2',
+          firstName: 'Bakari',
+          lastName: 'Mwinyi',
+          gender: 'MALE',
+          className: 'Form 1',
+          streamName: 'A',
+          academicYear: '2026',
+          studentType: 'DAY_SCHOLAR',
+          studentStatus: 'PENDING_APPROVAL',
+          academicApprovalStatus: 'ACCEPTED',
+          transportApprovalStatus: 'NOT_APPLICABLE',
+          boardingApprovalStatus: 'NOT_APPLICABLE',
+          financeApprovalStatus: 'PENDING',
+        ),
+      );
+      final approved = await studentSvc.assignFinance(
+        studentId: 'std-adm-ctrl',
+        feeCharges: [
+          {
+            'label': 'Term I Tuition',
+            'chargeType': 'INSTALLMENT',
+            'installments': [
+              {'label': 'Installment 1', 'amount': 350000},
+            ],
+          },
+        ],
+        approvedBy: 'chief-1',
+        bankControlNumber: '991230002222',
+      );
+      expect(approved.bankControlNumber, '991230002222');
+      expect(approved.studentStatus, 'ACTIVE');
+
+      // Duplicate control number across another student must fail
+      await expectLater(
+        () => studentSvc.assignStudentControlNumber(
+          studentId: 'std-adm-ctrl',
+          schoolId: schoolId,
+          bankControlNumber: '991230001111',
+        ),
+        throwsStateError,
+      );
+
+      // Chief Accountant can update control number cleanly when unique
+      final updatedCtrl = await studentSvc.assignStudentControlNumber(
+        studentId: 'std-adm-ctrl',
+        schoolId: schoolId,
+        bankControlNumber: '991230003333',
+      );
+      expect(updatedCtrl.bankControlNumber, '991230003333');
     });
 
     test('Procurement PO -> Self-Approval Blocked -> Chief Approves -> GRN -> 3-Way Match -> Voucher -> Paid + GL', () async {

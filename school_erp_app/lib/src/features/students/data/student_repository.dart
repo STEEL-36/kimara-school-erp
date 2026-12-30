@@ -154,10 +154,15 @@ class StudentRepository {
     required String studentId,
     required List<Map<String, dynamic>> feeCharges,
     required String roleHeader,
+    String? bankControlNumber,
   }) async {
+    final trimmedCtrl = bankControlNumber?.trim();
     final response = await _dio.post<Map<String, dynamic>>(
       '/api/v1/students/$studentId/assignments/finance',
-      data: {'feeCharges': feeCharges},
+      data: {
+        'feeCharges': feeCharges,
+        if (trimmedCtrl != null && trimmedCtrl.isNotEmpty) 'bankControlNumber': trimmedCtrl,
+      },
       options: Options(),
     );
     return StudentDetail.fromJson(response.data ?? {});

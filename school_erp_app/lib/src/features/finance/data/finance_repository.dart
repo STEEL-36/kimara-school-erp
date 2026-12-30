@@ -55,6 +55,17 @@ class FinanceRepository {
     return Map<String, dynamic>.from(response.data ?? {});
   }
 
+  Future<Map<String, dynamic>> assignStudentControlNumber({
+    required String studentId,
+    required String bankControlNumber,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/finance/students/$studentId/control-number',
+      data: {'bankControlNumber': bankControlNumber.trim()},
+    );
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
   Future<List<Map<String, dynamic>>> listFeeStructures() async {
     final response = await _dio.get<Map<String, dynamic>>('/api/v1/finance/fee-structures');
     final raw = response.data?['items'] as List<dynamic>? ?? response.data?['feeStructures'] as List<dynamic>? ?? [];

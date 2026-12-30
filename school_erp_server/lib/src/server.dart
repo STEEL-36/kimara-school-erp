@@ -1598,6 +1598,7 @@ class SchoolErpServer {
                       .map((e) => Map<String, dynamic>.from(e as Map))
                       .toList(),
                   approvedBy: tenant.userId,
+                  bankControlNumber: (data['bankControlNumber'] ?? data['controlNumber'])?.toString(),
                 ),
               _ => throw ArgumentError('Invalid area'),
             };
@@ -2805,6 +2806,46 @@ class SchoolErpServer {
               ? await billing.listBillingRuns(tenant.activeSchoolId)
               : await (billing as InMemoryFeeBillingService).listBillingRuns(tenant.activeSchoolId);
           _writeJson(request.response, HttpStatus.ok, {'items': items});
+          return;
+        }
+        final assignControlMatch = RegExp(r'^/api/v1/finance/students/([^/]+)/control-number$').firstMatch(path);
+        if (assignControlMatch != null && method == 'POST') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canManageFeeStructuresAndWaivers(tenant.activeRole)) {
+            _writeJson(
+              request.response,
+              HttpStatus.forbidden,
+              {'error': 'Chief Accountant role required to assign control numbers'},
+            );
+            return;
+          }
+          final body = await utf8.decoder.bind(request).join();
+          final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
+          try {
+            final updated = await _studentService.assignStudentControlNumber(
+              studentId: assignControlMatch.group(1)!,
+              schoolId: tenant.activeSchoolId,
+              bankControlNumber: (data['bankControlNumber'] ?? data['controlNumber'] ?? '').toString(),
+            );
+            await _recordAuditEvent(
+              actorUserId: tenant.userId,
+              actorRole: tenant.activeRole.name,
+              action: 'FINANCE_ASSIGN_CONTROL_NUMBER',
+              resourceType: 'student',
+              resourceId: updated.id,
+              afterData: updated.toJson(),
+              metadata: {'path': path},
+            );
+            _writeJson(request.response, HttpStatus.ok, updated.toJson());
+          } on ArgumentError catch (e) {
+            _writeJson(request.response, HttpStatus.badRequest, {'error': '${e.message}'});
+          } on StateError catch (e) {
+            _writeJson(request.response, HttpStatus.badRequest, {'error': e.message});
+          }
           return;
         }
         if (path == '/api/v1/finance/payments/by-control-number' && method == 'POST') {
