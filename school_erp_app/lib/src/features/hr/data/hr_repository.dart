@@ -42,6 +42,24 @@ class HrRepository {
     return r.data ?? {};
   }
 
+  Future<List<int>> downloadBatchRegistrationTemplate() async {
+    final response = await _dio.get<List<int>>(
+      '/api/v1/hr/employees/batch-register/template',
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return response.data ?? <int>[];
+  }
+
+  Future<Map<String, dynamic>> uploadBatchRegistration({
+    required String fileBase64,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/hr/employees/batch-register',
+      data: {'fileBase64': fileBase64},
+    );
+    return response.data ?? <String, dynamic>{};
+  }
+
   Future<Map<String, dynamic>> getTeacherQualifications(String employeeId) async {
     final r = await _dio.get<Map<String, dynamic>>('/api/v1/hr/employees/$employeeId/teacher-qualifications');
     return r.data ?? {};

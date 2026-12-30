@@ -3,8 +3,17 @@ import 'dart:io';
 
 import 'package:school_erp_server/src/services/hr_permissions.dart';
 import 'package:school_erp_server/src/services/hr_service.dart';
+import 'package:school_erp_server/src/services/hr_staff_batch_service.dart';
 import 'package:school_erp_server/src/services/rbac_service.dart';
 import 'package:school_erp_server/src/tenant/resolve_tenant.dart';
+
+typedef WriteHrBytes = void Function(
+  HttpResponse response,
+  int statusCode,
+  List<int> bytes, {
+  required String contentType,
+  String? filename,
+});
 
 class HrRoutes {
   HrRoutes({
@@ -12,6 +21,8 @@ class HrRoutes {
     required this.rbac,
     required this.resolveTenant,
     required this.writeJson,
+    this.writeBytes,
+    this.staffBatch,
     this.syncEmployeeRecords,
   });
 
@@ -19,6 +30,8 @@ class HrRoutes {
   final RbacService rbac;
   final ResolveTenant resolveTenant;
   final WriteJson writeJson;
+  final WriteHrBytes? writeBytes;
+  final HrStaffBatchService? staffBatch;
   final Future<void> Function(String schoolId)? syncEmployeeRecords;
 
   late final HrPermissions _perms = HrPermissions(rbac);
@@ -78,6 +91,54 @@ class HrRoutes {
         return true;
       }
       writeJson(request.response, HttpStatus.ok, {'employeeNumber': await service.nextEmployeeNumber(schoolId)});
+      return true;
+    }
+
+    if (path == '/api/v1/hr/employees/batch-register/template' && method == 'GET') {
+      if (!_perms.canManageEmployees(tenant.activeRole)) {
+        writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+        return true;
+      }
+      final batch = staffBatch;
+      final byteWriter = writeBytes;
+      if (batch == null || byteWriter == null) {
+        writeJson(request.response, HttpStatus.serviceUnavailable, {'error': 'HR batch upload service unavailable'});
+        return true;
+      }
+      final bytes = await batch.generateTemplateBytesForSchool(schoolId: schoolId);
+      byteWriter(
+        request.response,
+        HttpStatus.ok,
+        bytes,
+        contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        filename: HrStaffBatchService.templateFileName,
+      );
+      return true;
+    }
+
+    if (path == '/api/v1/hr/employees/batch-register' && method == 'POST') {
+      if (!_perms.canManageEmployees(tenant.activeRole)) {
+        writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+        return true;
+      }
+      final batch = staffBatch;
+      if (batch == null) {
+        writeJson(request.response, HttpStatus.serviceUnavailable, {'error': 'HR batch upload service unavailable'});
+        return true;
+      }
+      final data = await _readBody(request);
+      final fileBase64 = data['fileBase64'] as String? ?? '';
+      try {
+        final result = await batch.registerFromBase64(
+          fileBase64,
+          schoolId: schoolId,
+          actorUserId: tenant.userId,
+          actorRole: tenant.activeRole.name,
+        );
+        writeJson(request.response, HttpStatus.ok, result.toJson());
+      } catch (e) {
+        writeJson(request.response, HttpStatus.badRequest, {'error': _errorMessage(e)});
+      }
       return true;
     }
 

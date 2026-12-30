@@ -51,6 +51,7 @@ import 'package:school_erp_server/src/http/request_context.dart';
 import 'package:school_erp_server/src/http/security_headers.dart';
 import 'package:school_erp_server/src/testing/test_fixtures.dart';
 import 'package:school_erp_server/src/services/hr_service.dart';
+import 'package:school_erp_server/src/services/hr_staff_batch_service.dart';
 import 'package:school_erp_server/src/services/timetable_service.dart';
 import 'package:school_erp_server/src/services/communication_center_service.dart';
 import 'package:school_erp_server/src/services/message_audience_resolver.dart';
@@ -684,11 +685,18 @@ class SchoolErpServer {
     },
   );
 
+  late final HrStaffBatchService _hrStaffBatchService = HrStaffBatchService(
+    _hrService,
+    schoolConfig: _schoolConfigRepository,
+  );
+
   late final HrRoutes _hrRoutes = HrRoutes(
     service: _hrService,
     rbac: _rbac,
     resolveTenant: _resolveTenant,
     writeJson: _writeJson,
+    writeBytes: _writeBytes,
+    staffBatch: _hrStaffBatchService,
     syncEmployeeRecords: _schoolUserManagement.syncMissingEmployeeRecords,
   );
 

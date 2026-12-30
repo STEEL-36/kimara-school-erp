@@ -442,6 +442,12 @@ abstract final class FedenaSubmoduleAreas {
         subtitle: 'Staff records and profiles',
       ),
       FedenaSubmodule(
+        label: 'Batch staff registration',
+        icon: Icons.upload_file_outlined,
+        route: '/hr/employees/batch',
+        subtitle: 'Excel template upload for bulk staff onboarding',
+      ),
+      FedenaSubmodule(
         label: 'Payroll',
         icon: Icons.payments_outlined,
         route: '/hr/payroll',

@@ -38,6 +38,11 @@ class HrEmployeesPage extends ConsumerWidget {
       showBack: true,
       scrollBody: false,
       actions: [
+        FilledButton.tonalIcon(
+          onPressed: () => context.go('/hr/employees/batch'),
+          icon: const Icon(Icons.upload_file_outlined, size: 18),
+          label: Text(context.l10n.batchRegistration),
+        ),
         FilledButton.icon(
           onPressed: () => context.go('/hr/employees/new'),
           icon: const Icon(Icons.person_add_outlined, size: 18),

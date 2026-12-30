@@ -33,6 +33,7 @@ import 'package:school_erp_app/src/features/timetable/presentation/timetable_sch
 import 'package:school_erp_app/src/features/automation/presentation/automation_hub_page.dart';
 import 'package:school_erp_app/src/features/hr/presentation/hr_employee_enrollment_confirmation_page.dart';
 import 'package:school_erp_app/src/features/hr/presentation/hr_employee_form_page.dart';
+import 'package:school_erp_app/src/features/hr/presentation/hr_employees_batch_upload_page.dart';
 import 'package:school_erp_app/src/features/hr/presentation/hr_extra_pages.dart';
 import 'package:school_erp_app/src/features/hr/presentation/hr_dashboard_page.dart';
 import 'package:school_erp_app/src/features/hr/presentation/hr_home_page.dart';
@@ -704,6 +705,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
                 builder: (_, __) => const HrEmployeesPage(),
                 routes: [
                   GoRoute(path: 'new', builder: (_, __) => const HrEmployeeFormPage()),
+                  GoRoute(path: 'batch', builder: (_, __) => const HrEmployeesBatchUploadPage()),
                   GoRoute(
                     path: ':employeeId/edit',
                     builder: (_, state) => HrEmployeeFormPage(employeeId: state.pathParameters['employeeId']),

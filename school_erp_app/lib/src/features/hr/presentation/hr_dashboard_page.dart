@@ -108,6 +108,7 @@ class HrDashboardPage extends ConsumerWidget {
                 child: Column(
                   children: [
                     _QuickLink(icon: Icons.person_add_alt_1_outlined, label: context.l10n.hrAddEmployee, route: '/hr/employees/new'),
+                    _QuickLink(icon: Icons.upload_file_outlined, label: context.l10n.batchRegistration, route: '/hr/employees/batch'),
                     _QuickLink(icon: Icons.beach_access_outlined, label: context.l10n.hrdashReviewLeaveRequests, route: '/hr/leave'),
                     _QuickLink(icon: Icons.schedule_outlined, label: context.l10n.hrdashRecordAttendance, route: '/hr/attendance'),
                     _QuickLink(icon: Icons.payments_outlined, label: context.l10n.hrdashRunPayroll, route: '/hr/payroll'),

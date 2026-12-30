@@ -1,8 +1,115 @@
+import 'dart:convert';
+
+import 'package:archive/archive.dart';
 import 'package:school_erp_server/src/repositories/catalog_store.dart';
 import 'package:school_erp_server/src/repositories/school_config_repository.dart';
 import 'package:school_erp_server/src/services/head_boarding_service.dart';
 import 'package:school_erp_server/src/services/head_driver_service.dart';
 import 'package:school_erp_server/src/services/hr_service.dart';
+
+class ExcelTemplateEnhancer {
+  static String columnLetter(int zeroBasedIndex) {
+    var index = zeroBasedIndex;
+    final chars = <String>[];
+    while (index >= 0) {
+      chars.add(String.fromCharCode(65 + (index % 26)));
+      index = (index ~/ 26) - 1;
+    }
+    return chars.reversed.join();
+  }
+
+  static String excelSanitizeFormula(String cellRef) =>
+      'SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(UPPER($cellRef)," ","_"),"/","_"),"-","_"),".","_")';
+
+  static String _xmlEscapeText(String text) =>
+      text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+  static String _xmlEscapeAttr(String text) =>
+      _xmlEscapeText(text).replaceAll('"', '&quot;');
+
+  /// Injects frozen Row 1, OOXML `<dataValidations>`, and `<definedNames>` for `Options` ranges.
+  static List<int> inject({
+    required List<int> xlsxBytes,
+    required String optionsSheetName,
+    required List<TemplateOptionColumn> optionColumns,
+    required int totalSchemaColumns,
+    required String Function(int colIndex) fieldKeyAt,
+    required String? Function(String fieldKey) validationFormulaFor,
+    int lastValidationRow = 500,
+  }) {
+    final archive = ZipDecoder().decodeBytes(xlsxBytes);
+    final updated = Archive();
+
+    final definedNamesXml = StringBuffer();
+    for (var colIdx = 0; colIdx < optionColumns.length; colIdx++) {
+      final col = optionColumns[colIdx];
+      final defName = col.definedName;
+      if (defName == null || defName.isEmpty || col.values.isEmpty) continue;
+      final optCol = columnLetter(colIdx);
+      final endRow = col.values.length + 1;
+      definedNamesXml.write(
+        '<definedName name="${_xmlEscapeAttr(defName)}">'
+        '$optionsSheetName!\$$optCol\$2:\$$optCol\$$endRow'
+        '</definedName>',
+      );
+    }
+
+    final validations = StringBuffer();
+    var validationCount = 0;
+    for (var colIdx = 0; colIdx < totalSchemaColumns; colIdx++) {
+      final key = fieldKeyAt(colIdx);
+      final formula = validationFormulaFor(key);
+      if (formula == null) continue;
+
+      final colLetter = columnLetter(colIdx);
+      validations.write(
+        '<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" errorStyle="warning" '
+        'promptTitle="Choose ${_xmlEscapeAttr(key)}" prompt="Select an option from the dropdown list." '
+        'sqref="${colLetter}2:$colLetter$lastValidationRow">'
+        '<formula1>${_xmlEscapeText(formula)}</formula1>'
+        '</dataValidation>',
+      );
+      validationCount++;
+    }
+
+    for (final file in archive) {
+      if (file.name == 'xl/worksheets/sheet1.xml') {
+        var xml = utf8.decode(file.content as List<int>);
+        xml = xml.replaceFirst(
+          RegExp(r'<sheetViews>.*?</sheetViews>'),
+          '<sheetViews><sheetView tabSelected="1" workbookViewId="0">'
+          '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
+          '<selection pane="bottomLeft" activeCell="A2" sqref="A2"/>'
+          '</sheetView></sheetViews>',
+        );
+        if (validationCount > 0) {
+          xml = xml.replaceFirst(
+            '</sheetData>',
+            '</sheetData><dataValidations count="$validationCount">$validations</dataValidations>',
+          );
+        }
+        final outBytes = utf8.encode(xml);
+        updated.addFile(ArchiveFile(file.name, outBytes.length, outBytes));
+      } else if (file.name == 'xl/workbook.xml' && definedNamesXml.isNotEmpty) {
+        var xml = utf8.decode(file.content as List<int>);
+        final block = '<definedNames>$definedNamesXml</definedNames>';
+        if (xml.contains('<definedNames/>')) {
+          xml = xml.replaceFirst('<definedNames/>', block);
+        } else if (xml.contains('</definedNames>')) {
+          xml = xml.replaceFirst('</definedNames>', '$definedNamesXml</definedNames>');
+        } else {
+          xml = xml.replaceFirst('</sheets>', '</sheets>$block');
+        }
+        final outBytes = utf8.encode(xml);
+        updated.addFile(ArchiveFile(file.name, outBytes.length, outBytes));
+      } else {
+        updated.addFile(file);
+      }
+    }
+
+    return ZipEncoder().encode(updated) ?? xlsxBytes;
+  }
+}
 
 class TemplateOptionColumn {
   const TemplateOptionColumn({
