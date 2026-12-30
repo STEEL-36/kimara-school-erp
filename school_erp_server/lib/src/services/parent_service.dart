@@ -103,16 +103,19 @@ class ParentService {
 
   Future<Map<String, dynamic>> fees(String parentUserId, String studentId, {required String schoolId}) async {
     await _assertLinked(parentUserId, studentId, schoolId: schoolId);
+    final student = await _students.getStudent(studentId);
     final invoices = await _finance.listInvoices(parentUserId: parentUserId);
     final studentInvoices = invoices.where((i) => i.studentId == studentId).toList();
     final totalDue = studentInvoices.fold<double>(0, (s, i) => s + i.amountDue);
     final totalPaid = studentInvoices.fold<double>(0, (s, i) => s + i.amountPaid);
     final payments = await _paymentHistory(studentId);
+    final ctrl = student?.bankControlNumber;
     return {
       'summary': {
         'totalFeesTzs': totalDue,
         'amountPaidTzs': totalPaid,
         'balanceTzs': totalDue - totalPaid,
+        if (ctrl != null && ctrl.isNotEmpty) 'bankControlNumber': ctrl,
       },
       'invoices': studentInvoices.map((i) => {
             'id': i.id,
@@ -121,6 +124,8 @@ class ParentService {
             'amountPaid': i.amountPaid,
             'balance': i.amountDue - i.amountPaid,
             'status': i.status,
+            if ((i.bankControlNumber ?? ctrl) != null && (i.bankControlNumber ?? ctrl)!.isNotEmpty)
+              'bankControlNumber': i.bankControlNumber ?? ctrl,
           }).toList(),
       'payments': payments,
     };

@@ -4,6 +4,7 @@ class Student {
   const Student({
     required this.id,
     required this.admissionNo,
+    this.bankControlNumber,
     required this.fullName,
     required this.studentType,
     required this.className,
@@ -15,6 +16,7 @@ class Student {
 
   final String id;
   final String admissionNo;
+  final String? bankControlNumber;
   final String fullName;
   final String studentType;
   final String className;
@@ -34,6 +36,7 @@ class Student {
   factory Student.fromDetail(StudentDetail detail) => Student(
         id: detail.id,
         admissionNo: detail.admissionNo,
+        bankControlNumber: detail.bankControlNumber,
         fullName: detail.fullName,
         studentType: detail.studentType,
         className: detail.className,

@@ -34,6 +34,7 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
   final _formKey = GlobalKey<FormState>();
 
   final _admissionNo = TextEditingController();
+  final _bankControlNumber = TextEditingController();
   final _firstName = TextEditingController();
   final _middleName = TextEditingController();
   final _lastName = TextEditingController();
@@ -77,6 +78,7 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
   @override
   void dispose() {
     _admissionNo.dispose();
+    _bankControlNumber.dispose();
     _firstName.dispose();
     _middleName.dispose();
     _lastName.dispose();
@@ -110,6 +112,7 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
     _initialized = true;
 
     _admissionNo.text = reg.admissionNo;
+    _bankControlNumber.text = reg.bankControlNumber ?? '';
     _firstName.text = reg.firstName;
     _middleName.text = reg.middleName ?? '';
     _lastName.text = reg.lastName;
@@ -183,6 +186,7 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
     try {
       final registration = StudentRegistration(
         admissionNo: _admissionNo.text.trim(),
+        bankControlNumber: _trimOrNull(_bankControlNumber.text),
         firstName: _firstName.text.trim(),
         middleName: _trimOrNull(_middleName.text),
         lastName: _lastName.text.trim(),
@@ -334,6 +338,14 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
                         controller: _admissionNo,
                         decoration: InputDecoration(labelText: context.l10n.seAdmissionNumber),
                         validator: (v) => v == null || v.trim().isEmpty ? context.l10n.requiredField : null,
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      TextFormField(
+                        controller: _bankControlNumber,
+                        decoration: const InputDecoration(
+                          labelText: 'Permanent Bank Control Number (Optional)',
+                          hintText: 'e.g. 991230004567',
+                        ),
                       ),
                       const SizedBox(height: AppSpacing.md),
                       TextFormField(

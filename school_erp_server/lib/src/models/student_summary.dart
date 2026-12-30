@@ -2,6 +2,7 @@ class StudentSummary {
   StudentSummary({
     required this.id,
     required this.admissionNo,
+    this.bankControlNumber,
     required this.fullName,
     required this.studentType,
     required this.className,
@@ -12,6 +13,7 @@ class StudentSummary {
 
   final String id;
   final String admissionNo;
+  final String? bankControlNumber;
   final String fullName;
   final String studentType;
   final String className;
@@ -23,6 +25,8 @@ class StudentSummary {
     return {
       'id': id,
       'admissionNo': admissionNo,
+      if (bankControlNumber != null && bankControlNumber!.isNotEmpty)
+        'bankControlNumber': bankControlNumber,
       'fullName': fullName,
       'studentType': studentType,
       'className': className,

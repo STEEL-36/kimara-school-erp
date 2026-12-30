@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -35,6 +38,7 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
   List<Map<String, dynamic>> _supplierInvoices = const [];
   List<Map<String, dynamic>> _vouchers = const [];
   List<Map<String, dynamic>> _reconciliations = const [];
+  List<Map<String, dynamic>> _statementImports = const [];
 
   @override
   void initState() {
@@ -82,6 +86,9 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
         _flag('canViewProcurement') ? _safeList(dio, '/api/v1/procurement/supplier-invoices') : Future.value(const <Map<String, dynamic>>[]),
         _flag('canViewProcurement') ? _safeList(dio, '/api/v1/accounting/payment-vouchers') : Future.value(const <Map<String, dynamic>>[]),
         _flag('canViewAccountingReports') ? _safeList(dio, '/api/v1/accounting/bank-reconcile') : Future.value(const <Map<String, dynamic>>[]),
+        (_flag('canViewDailyCashReport') || _flag('canViewAccountingReports'))
+            ? _safeList(dio, '/api/v1/finance/bank-statements/imports')
+            : Future.value(const <Map<String, dynamic>>[]),
       ]);
       if (!mounted) return;
       setState(() {
@@ -94,6 +101,7 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
         _supplierInvoices = futures[6] as List<Map<String, dynamic>>;
         _vouchers = futures[7] as List<Map<String, dynamic>>;
         _reconciliations = futures[8] as List<Map<String, dynamic>>;
+        _statementImports = futures[9] as List<Map<String, dynamic>>;
         _loading = false;
       });
     } catch (e) {
@@ -116,6 +124,43 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(backgroundColor: AppColors.danger, content: Text('Blocked: $err')),
+      );
+    }
+  }
+
+  Future<void> _uploadBankStatement() async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['csv', 'xlsx'],
+      withData: true,
+    );
+    if (picked == null || picked.files.isEmpty) return;
+    final file = picked.files.first;
+    final bytes = file.bytes;
+    if (bytes == null || bytes.isEmpty) return;
+    try {
+      final res = await ref.read(dioProvider).post<Map<String, dynamic>>(
+        '/api/v1/finance/bank-statements/import',
+        data: {
+          'fileName': file.name,
+          'fileBase64': base64Encode(bytes),
+        },
+      );
+      final data = res.data ?? const {};
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Statement imported: ${data['postedCount'] ?? 0} posted, ${data['duplicateCount'] ?? 0} duplicates skipped, ${data['unmatchedCount'] ?? 0} unmatched',
+          ),
+        ),
+      );
+      await _loadAll();
+    } on DioException catch (e) {
+      final err = e.response?.data is Map ? (e.response!.data['error'] ?? e.message) : e.message;
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(backgroundColor: AppColors.danger, content: Text('Import failed: $err')),
       );
     }
   }
@@ -297,11 +342,38 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
             spacing: AppSpacing.sm,
             runSpacing: AppSpacing.sm,
             children: [
-              if (_flag('canCollectStudentFees'))
+              if (_flag('canCollectStudentFees')) ...[
                 FilledButton.icon(
                   onPressed: () => context.push('/finance/payments'),
                   icon: const Icon(Icons.add_card_outlined),
                   label: const Text('Collect Fee / Issue Receipt'),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: () => _openThreeFieldDialog(
+                    title: 'Pay Installment by Control No.',
+                    label1: 'Student Control Number',
+                    label2: 'Installment Amount (TZS)',
+                    label3: 'Bank Reference / Slip No.',
+                    onSave: (ctrl, amt, ref) => _postAction(
+                      '/api/v1/finance/payments/by-control-number',
+                      {
+                        'controlNumber': ctrl,
+                        'amount': double.tryParse(amt) ?? 0,
+                        'method': 'BANK',
+                        if (ref.isNotEmpty) 'bankReference': ref,
+                      },
+                      'Installment posted & allocated to student invoices',
+                    ),
+                  ),
+                  icon: const Icon(Icons.confirmation_number_outlined),
+                  label: const Text('Pay by Control No.'),
+                ),
+              ],
+              if (_flag('canCollectStudentFees') || _flag('canManageAccountingLedgerAndReconciliation'))
+                OutlinedButton.icon(
+                  onPressed: _uploadBankStatement,
+                  icon: const Icon(Icons.upload_file_outlined),
+                  label: const Text('Import Bank Statement'),
                 ),
               OutlinedButton.icon(
                 onPressed: () => _openThreeFieldDialog(
@@ -325,7 +397,7 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
           for (final p in _payments.take(6))
             ListTile(
               dense: true,
-              title: Text('${p['invoiceNo'] ?? p['invoiceId']} · TZS ${p['amount']} (${p['method']})'),
+              title: Text('${p['studentName'] ?? ''} · ${p['invoiceNo'] ?? p['invoiceId']} · TZS ${p['amount']} (${p['method']})'),
               subtitle: Text('Status: ${p['status']} · Ctrl: ${p['controlNumber'] ?? '-'}'),
               trailing: _flag('canRequestReceiptVoid') && p['status'] == 'POSTED'
                   ? TextButton(
@@ -343,6 +415,18 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
                     )
                   : null,
             ),
+          if (_statementImports.isNotEmpty) ...[
+            const Divider(),
+            const Text('Bank Statement Installment Imports', style: TextStyle(fontWeight: FontWeight.w700)),
+            for (final imp in _statementImports.take(4))
+              ListTile(
+                dense: true,
+                title: Text('${imp['fileName']} · TZS ${imp['totalPostedTzs']}'),
+                subtitle: Text(
+                  'Posted: ${imp['postedCount']} · Duplicate skipped: ${imp['duplicateCount']} · Unmatched: ${imp['unmatchedCount']}',
+                ),
+              ),
+          ],
           const Divider(),
           const Text('Petty Cash Vouchers (Disbursable only after Approval)', style: TextStyle(fontWeight: FontWeight.w700)),
           for (final pc in _pettyCash.take(6))

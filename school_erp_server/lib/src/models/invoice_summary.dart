@@ -7,6 +7,7 @@ class InvoiceSummary {
     required this.amountDue,
     required this.amountPaid,
     required this.status,
+    this.bankControlNumber,
   });
 
   final String id;
@@ -16,6 +17,7 @@ class InvoiceSummary {
   final double amountDue;
   final double amountPaid;
   final String status;
+  final String? bankControlNumber;
 
   Map<String, dynamic> toJson() {
     return {
@@ -26,6 +28,8 @@ class InvoiceSummary {
       'amountDue': amountDue,
       'amountPaid': amountPaid,
       'status': status,
+      if (bankControlNumber != null && bankControlNumber!.isNotEmpty)
+        'bankControlNumber': bankControlNumber,
     };
   }
 }

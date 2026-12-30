@@ -20,8 +20,39 @@ class FinanceRepository {
         amountDue: ((json['amountDue'] as num?) ?? 0).toDouble(),
         amountPaid: ((json['amountPaid'] as num?) ?? 0).toDouble(),
         status: json['status'] as String? ?? '',
+        bankControlNumber: json['bankControlNumber']?.toString(),
       );
     }).toList();
+  }
+
+  Future<Map<String, dynamic>> payByControlNumber({
+    required String controlNumber,
+    required double amount,
+    String method = 'BANK',
+    String? bankReference,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/finance/payments/by-control-number',
+      data: {
+        'controlNumber': controlNumber.trim(),
+        'amount': amount,
+        'method': method,
+        if (bankReference != null && bankReference.trim().isNotEmpty)
+          'bankReference': bankReference.trim(),
+      },
+    );
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
+  Future<Map<String, dynamic>> importBankStatement({
+    required String fileName,
+    required String fileBase64,
+  }) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/finance/bank-statements/import',
+      data: {'fileName': fileName, 'fileBase64': fileBase64},
+    );
+    return Map<String, dynamic>.from(response.data ?? {});
   }
 
   Future<List<Map<String, dynamic>>> listFeeStructures() async {

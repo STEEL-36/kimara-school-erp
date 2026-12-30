@@ -113,14 +113,22 @@ class _InvoiceBody extends StatelessWidget {
         SizedBox(
           height: 480,
           child: ErpDataTable(
-            columns: [context.l10n.invoiceLabel, context.l10n.studentLabel, context.l10n.dueLabel, context.l10n.paidLabel, context.l10n.statusLabel],
-            statusColumnIndex: 4,
+            columns: [
+              context.l10n.invoiceLabel,
+              context.l10n.studentLabel,
+              'Control No.',
+              context.l10n.dueLabel,
+              context.l10n.paidLabel,
+              context.l10n.statusLabel,
+            ],
+            statusColumnIndex: 5,
             searchHint: context.l10n.financeSearchInvoices,
             rows: items
                 .map(
                   (e) => [
                     e.invoiceNo,
                     e.studentName,
+                    e.bankControlNumber ?? '—',
                     e.amountDue.toStringAsFixed(0),
                     e.amountPaid.toStringAsFixed(0),
                     e.status,

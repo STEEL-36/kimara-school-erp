@@ -391,12 +391,16 @@ class ParentFeesPage extends ConsumerWidget {
               final totalDue = summary['totalFeesTzs'] ?? data['totalFeesTzs'] ?? data['totalDue'] ?? data['amountDue'];
               final totalPaid = summary['amountPaidTzs'] ?? data['amountPaidTzs'] ?? data['totalPaid'] ?? data['amountPaid'];
               final outstanding = summary['balanceTzs'] ?? data['balanceTzs'] ?? data['outstanding'] ?? data['balance'];
+              final bankControlNo = summary['bankControlNumber']?.toString() ??
+                  (invoices.isNotEmpty ? invoices.first['bankControlNumber']?.toString() : null);
               return ListView(
                 children: [
                   ErpSectionCard(
                     title: l10n.parentBalance,
                     child: Column(
                       children: [
+                        if (bankControlNo != null && bankControlNo.isNotEmpty)
+                          _infoRow('Permanent Bank Control No.', bankControlNo),
                         _infoRow(l10n.parentTotalDue, _tzs(totalDue)),
                         _infoRow(l10n.paidLabel, _tzs(totalPaid)),
                         _infoRow(l10n.financeOutstanding, _tzs(outstanding)),

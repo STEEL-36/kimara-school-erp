@@ -8,8 +8,10 @@ import 'package:school_erp_server/src/http/hr_routes.dart';
 import 'package:school_erp_server/src/models/auth_user.dart';
 import 'package:school_erp_server/src/models/erp_role.dart';
 import 'package:school_erp_server/src/models/invoice_summary.dart';
+import 'package:school_erp_server/src/models/student_registration.dart';
 import 'package:school_erp_server/src/repositories/finance_repository.dart';
 import 'package:school_erp_server/src/repositories/hr_repository.dart';
+import 'package:school_erp_server/src/repositories/student_repository.dart';
 import 'package:school_erp_server/src/repositories/workflow_action_repository.dart';
 import 'package:school_erp_server/src/repositories/workflow_state_repository.dart';
 import 'package:school_erp_server/src/services/enterprise_complete_service.dart';
@@ -190,6 +192,90 @@ void main() {
       final invAfter = (await svc.listInvoices(schoolId: schoolId)).first;
       expect(invAfter.amountPaid, 0.0);
       expect(invAfter.status, 'PENDING');
+    });
+
+    test('Permanent per-student control number installment allocation & duplicate-safe bank statement import', () async {
+      final studentRepo = InMemoryStudentRepository();
+      await studentRepo.createStudent(
+        StudentRegistration(
+          id: 'std-ctrl-1',
+          schoolId: schoolId,
+          admissionNo: 'ADM-CTRL-1',
+          bankControlNumber: '991230001111',
+          firstName: 'Zainab',
+          lastName: 'Omari',
+          gender: 'FEMALE',
+          className: 'Form 1',
+          streamName: 'A',
+          academicYear: '2026',
+          studentType: 'DAY_SCHOLAR',
+          studentStatus: 'ACTIVE',
+        ),
+      );
+      InMemoryFinanceRepository.seedInvoices([
+        InvoiceSummary(
+          id: 'inv-ctrl-1',
+          studentId: 'std-ctrl-1',
+          studentName: 'Zainab Omari',
+          invoiceNo: 'INV-CTRL-01',
+          amountDue: 300000,
+          amountPaid: 0,
+          status: 'PENDING',
+          bankControlNumber: '991230001111',
+        ),
+        InvoiceSummary(
+          id: 'inv-ctrl-2',
+          studentId: 'std-ctrl-1',
+          studentName: 'Zainab Omari',
+          invoiceNo: 'INV-CTRL-02',
+          amountDue: 200000,
+          amountPaid: 0,
+          status: 'PENDING',
+          bankControlNumber: '991230001111',
+        ),
+      ]);
+      final svc = FinanceService(InMemoryFinanceRepository(), students: studentRepo);
+
+      // 1st installment pays 120,000 -> inv-ctrl-1 becomes PARTIAL
+      final firstInstallment = await svc.payByControlNumber(
+        schoolId: schoolId,
+        controlNumber: '991230001111',
+        amount: 120000,
+        bankReference: 'NMB-REF-001',
+        receiverUserId: 'cashier-1',
+        actorUserId: 'cashier-1',
+      );
+      expect(firstInstallment['studentId'], 'std-ctrl-1');
+      var invs = await svc.listInvoices(schoolId: schoolId);
+      expect(invs.firstWhere((i) => i.id == 'inv-ctrl-1').amountPaid, 120000.0);
+      expect(invs.firstWhere((i) => i.id == 'inv-ctrl-1').status, 'PARTIAL');
+
+      // CSV bank statement upload containing:
+      // - duplicate NMB-REF-001 (skipped)
+      // - new NMB-REF-002 for 230,000 (finishes remaining 180,000 on inv-ctrl-1 -> PAID, spills 50,000 -> inv-ctrl-2 PARTIAL)
+      // - unknown control number (UNMATCHED)
+      const csv = 'Control Number,Amount,Bank Reference\n'
+          '991230001111,120000,NMB-REF-001\n'
+          '991230001111,230000,NMB-REF-002\n'
+          '999999999999,50000,NMB-REF-003\n';
+      final imp = await svc.importBankStatementInstallments(
+        schoolId: schoolId,
+        actorUserId: 'cashier-1',
+        fileName: 'nmb_statement.csv',
+        fileBase64: base64Encode(utf8.encode(csv)),
+      );
+      expect(imp['postedCount'], 1);
+      expect(imp['duplicateCount'], 1);
+      expect(imp['unmatchedCount'], 1);
+      expect(imp['totalPostedTzs'], 230000.0);
+
+      invs = await svc.listInvoices(schoolId: schoolId);
+      final inv1 = invs.firstWhere((i) => i.id == 'inv-ctrl-1');
+      final inv2 = invs.firstWhere((i) => i.id == 'inv-ctrl-2');
+      expect(inv1.amountPaid, 300000.0);
+      expect(inv1.status, 'PAID');
+      expect(inv2.amountPaid, 50000.0);
+      expect(inv2.status, 'PARTIAL');
     });
 
     test('Procurement PO -> Self-Approval Blocked -> Chief Approves -> GRN -> 3-Way Match -> Voucher -> Paid + GL', () async {

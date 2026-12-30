@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:school_erp_server/src/data/school_chart_of_accounts.dart';
 import 'package:school_erp_server/src/database/mysql_database.dart';
 import 'package:school_erp_server/src/models/invoice_summary.dart';
@@ -26,7 +28,11 @@ abstract class FinanceRepository {
     required String schoolId,
     required String actorUserId,
     String? controlNumber,
+    String? bankReference,
   });
+  Future<bool> hasBankReference(String schoolId, String bankReference);
+  Future<Map<String, dynamic>> recordStatementImport(Map<String, dynamic> summary);
+  Future<List<Map<String, dynamic>>> listStatementImports(String schoolId);
   Future<Map<String, dynamic>> requestPaymentVoid({
     required String paymentId,
     required String schoolId,
@@ -59,6 +65,7 @@ abstract class FinanceRepository {
 class InMemoryFinanceRepository implements FinanceRepository {
   final List<Map<String, dynamic>> _payments = [];
   final List<Map<String, dynamic>> _journalEntries = [];
+  final List<Map<String, dynamic>> _statementImports = [];
   final Map<String, List<Map<String, dynamic>>> _accountsBySchool = {};
   static const _uuid = Uuid();
 
@@ -182,6 +189,33 @@ class InMemoryFinanceRepository implements FinanceRepository {
   }
 
   @override
+  Future<bool> hasBankReference(String schoolId, String bankReference) async {
+    final needle = bankReference.trim().toUpperCase();
+    if (needle.isEmpty) return false;
+    return _payments.any(
+      (p) =>
+          (p['schoolId'] ?? '') == schoolId &&
+          '${p['status'] ?? 'POSTED'}' != 'VOIDED' &&
+          '${p['bankReference'] ?? ''}'.trim().toUpperCase() == needle,
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> recordStatementImport(Map<String, dynamic> summary) async {
+    final record = {
+      ...summary,
+      'id': summary['id'] ?? 'bsi-${_uuid.v4()}',
+      'importedAt': summary['importedAt'] ?? DateTime.now().toUtc().toIso8601String(),
+    };
+    _statementImports.insert(0, record);
+    return record;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> listStatementImports(String schoolId) async =>
+      _statementImports.where((e) => e['schoolId'] == schoolId).map((e) => Map<String, dynamic>.from(e)).toList();
+
+  @override
   Future<Map<String, dynamic>> registerPayment({
     required String invoiceId,
     required double amount,
@@ -190,13 +224,21 @@ class InMemoryFinanceRepository implements FinanceRepository {
     required String schoolId,
     required String actorUserId,
     String? controlNumber,
+    String? bankReference,
   }) async {
     if (invoiceId.isEmpty) throw StateError('invoiceId is required');
     if (amount <= 0) throw StateError('amount must be positive');
+    final trimmedRef = bankReference?.trim();
+    if (trimmedRef != null && trimmedRef.isNotEmpty && await hasBankReference(schoolId, trimmedRef)) {
+      throw StateError('Duplicate bank reference: $trimmedRef');
+    }
     final invoice = _invoices.where((i) => i.id == invoiceId).firstOrNull;
     if (invoice == null) throw StateError('Invoice not found');
 
     final normalizedMethod = method.trim().toUpperCase();
+    final resolvedControl = controlNumber?.trim().isNotEmpty == true
+        ? controlNumber!.trim()
+        : (invoice.bankControlNumber?.trim().isNotEmpty == true ? invoice.bankControlNumber!.trim() : null);
     final paymentId = 'pay-${_uuid.v4()}';
     final payment = <String, dynamic>{
       'id': paymentId,
@@ -207,7 +249,8 @@ class InMemoryFinanceRepository implements FinanceRepository {
       'studentName': invoice.studentName,
       'amount': amount,
       'method': normalizedMethod,
-      'controlNumber': controlNumber?.trim().isNotEmpty == true ? controlNumber!.trim() : null,
+      'controlNumber': resolvedControl,
+      if (trimmedRef != null && trimmedRef.isNotEmpty) 'bankReference': trimmedRef,
       'status': 'POSTED',
       'receiverUserId': receiverUserId,
       'createdAt': DateTime.now().toUtc().toIso8601String(),
@@ -227,6 +270,7 @@ class InMemoryFinanceRepository implements FinanceRepository {
         amountDue: inv.amountDue,
         amountPaid: newPaid,
         status: status,
+        bankControlNumber: inv.bankControlNumber,
       );
     }
 
@@ -465,33 +509,63 @@ class MysqlFinanceRepository implements FinanceRepository {
   @override
   Future<List<InvoiceSummary>> listInvoicesForSchool(String schoolId) async {
     final conn = await _db.connection();
-    final result = await conn.execute(
-      '''
-      SELECT i.id, i.student_id, i.invoice_no, i.amount_due, i.amount_paid, i.status,
-             CONCAT(s.first_name, ' ', s.last_name) AS student_name
-      FROM invoices i
-      JOIN students s ON s.id = i.student_id
-      WHERE s.school_id = :schoolId
-      ORDER BY i.created_at DESC
-      ''',
-      {'schoolId': schoolId},
-    );
-    return _mapInvoiceRows(result);
+    try {
+      final result = await conn.execute(
+        '''
+        SELECT i.id, i.student_id, i.invoice_no, i.amount_due, i.amount_paid, i.status,
+               s.bank_control_number,
+               CONCAT(s.first_name, ' ', s.last_name) AS student_name
+        FROM invoices i
+        JOIN students s ON s.id = i.student_id
+        WHERE s.school_id = :schoolId
+        ORDER BY i.created_at DESC
+        ''',
+        {'schoolId': schoolId},
+      );
+      return _mapInvoiceRows(result);
+    } on Object {
+      final result = await conn.execute(
+        '''
+        SELECT i.id, i.student_id, i.invoice_no, i.amount_due, i.amount_paid, i.status,
+               CONCAT(s.first_name, ' ', s.last_name) AS student_name
+        FROM invoices i
+        JOIN students s ON s.id = i.student_id
+        WHERE s.school_id = :schoolId
+        ORDER BY i.created_at DESC
+        ''',
+        {'schoolId': schoolId},
+      );
+      return _mapInvoiceRows(result);
+    }
   }
 
   @override
   Future<List<InvoiceSummary>> listInvoices() async {
     final conn = await _db.connection();
-    final result = await conn.execute(
-      '''
-      SELECT i.id, i.student_id, i.invoice_no, i.amount_due, i.amount_paid, i.status,
-             CONCAT(s.first_name, ' ', s.last_name) AS student_name
-      FROM invoices i
-      JOIN students s ON s.id = i.student_id
-      ORDER BY i.created_at DESC
-      ''',
-    );
-    return _mapInvoiceRows(result);
+    try {
+      final result = await conn.execute(
+        '''
+        SELECT i.id, i.student_id, i.invoice_no, i.amount_due, i.amount_paid, i.status,
+               s.bank_control_number,
+               CONCAT(s.first_name, ' ', s.last_name) AS student_name
+        FROM invoices i
+        JOIN students s ON s.id = i.student_id
+        ORDER BY i.created_at DESC
+        ''',
+      );
+      return _mapInvoiceRows(result);
+    } on Object {
+      final result = await conn.execute(
+        '''
+        SELECT i.id, i.student_id, i.invoice_no, i.amount_due, i.amount_paid, i.status,
+               CONCAT(s.first_name, ' ', s.last_name) AS student_name
+        FROM invoices i
+        JOIN students s ON s.id = i.student_id
+        ORDER BY i.created_at DESC
+        ''',
+      );
+      return _mapInvoiceRows(result);
+    }
   }
 
   List<InvoiceSummary> _mapInvoiceRows(dynamic result) {
@@ -505,6 +579,7 @@ class MysqlFinanceRepository implements FinanceRepository {
         amountDue: double.tryParse(data['amount_due'] ?? '0') ?? 0,
         amountPaid: double.tryParse(data['amount_paid'] ?? '0') ?? 0,
         status: data['status'] ?? 'PENDING',
+        bankControlNumber: data['bank_control_number']?.toString(),
       );
     }).toList();
   }
@@ -512,31 +587,38 @@ class MysqlFinanceRepository implements FinanceRepository {
   @override
   Future<List<InvoiceSummary>> listInvoicesForParent(String parentUserId) async {
     final conn = await _db.connection();
-    final result = await conn.execute(
-      '''
-      SELECT i.id, i.student_id, i.invoice_no, i.amount_due, i.amount_paid, i.status,
-             CONCAT(s.first_name, ' ', s.last_name) AS student_name
-      FROM invoices i
-      JOIN students s ON s.id = i.student_id
-      JOIN student_parents sp ON sp.student_id = s.id
-      JOIN parents p ON p.id = sp.parent_id
-      WHERE p.user_id = :userId
-      ORDER BY i.created_at DESC
-      ''',
-      {'userId': parentUserId},
-    );
-    return result.rows.map((row) {
-      final data = row.assoc();
-      return InvoiceSummary(
-        id: data['id'] ?? '',
-        studentId: data['student_id'] ?? '',
-        studentName: data['student_name'] ?? '',
-        invoiceNo: data['invoice_no'] ?? '',
-        amountDue: double.tryParse(data['amount_due'] ?? '0') ?? 0,
-        amountPaid: double.tryParse(data['amount_paid'] ?? '0') ?? 0,
-        status: data['status'] ?? 'PENDING',
+    try {
+      final result = await conn.execute(
+        '''
+        SELECT i.id, i.student_id, i.invoice_no, i.amount_due, i.amount_paid, i.status,
+               s.bank_control_number,
+               CONCAT(s.first_name, ' ', s.last_name) AS student_name
+        FROM invoices i
+        JOIN students s ON s.id = i.student_id
+        JOIN student_parents sp ON sp.student_id = s.id
+        JOIN parents p ON p.id = sp.parent_id
+        WHERE p.user_id = :userId
+        ORDER BY i.created_at DESC
+        ''',
+        {'userId': parentUserId},
       );
-    }).toList();
+      return _mapInvoiceRows(result);
+    } on Object {
+      final result = await conn.execute(
+        '''
+        SELECT i.id, i.student_id, i.invoice_no, i.amount_due, i.amount_paid, i.status,
+               CONCAT(s.first_name, ' ', s.last_name) AS student_name
+        FROM invoices i
+        JOIN students s ON s.id = i.student_id
+        JOIN student_parents sp ON sp.student_id = s.id
+        JOIN parents p ON p.id = sp.parent_id
+        WHERE p.user_id = :userId
+        ORDER BY i.created_at DESC
+        ''',
+        {'userId': parentUserId},
+      );
+      return _mapInvoiceRows(result);
+    }
   }
 
   @override
@@ -662,6 +744,94 @@ class MysqlFinanceRepository implements FinanceRepository {
   }
 
   @override
+  Future<bool> hasBankReference(String schoolId, String bankReference) async {
+    final needle = bankReference.trim();
+    if (needle.isEmpty) return false;
+    final conn = await _db.connection();
+    try {
+      final res = await conn.execute(
+        '''
+        SELECT p.id
+        FROM payments p
+        JOIN invoices i ON i.id = p.invoice_id
+        JOIN students s ON s.id = i.student_id
+        WHERE s.school_id = :schoolId
+          AND UPPER(TRIM(COALESCE(p.bank_reference, ''))) = UPPER(TRIM(:ref))
+          AND COALESCE(p.status, 'POSTED') <> 'VOIDED'
+        LIMIT 1
+        ''',
+        {'schoolId': schoolId, 'ref': needle},
+      );
+      return res.rows.isNotEmpty;
+    } on Object {
+      return false;
+    }
+  }
+
+  @override
+  Future<Map<String, dynamic>> recordStatementImport(Map<String, dynamic> summary) async {
+    final id = summary['id']?.toString() ?? 'bsi-${_uuid.v4()}';
+    final record = {
+      ...summary,
+      'id': id,
+      'importedAt': summary['importedAt'] ?? DateTime.now().toUtc().toIso8601String(),
+    };
+    final conn = await _db.connection();
+    await conn.execute(
+      '''
+      INSERT INTO bank_statement_imports
+        (id, school_id, imported_by, file_name, total_rows, posted_count, duplicate_count, unmatched_count, total_posted_tzs, summary_json)
+      VALUES
+        (:id, :schoolId, :actor, :fileName, :totalRows, :postedCount, :dupCount, :unmatchedCount, :totalPosted, :summary)
+      ''',
+      {
+        'id': id,
+        'schoolId': summary['schoolId'] ?? '',
+        'actor': summary['importedBy'] ?? '',
+        'fileName': summary['fileName'] ?? 'statement.csv',
+        'totalRows': summary['totalRows'] ?? 0,
+        'postedCount': summary['postedCount'] ?? 0,
+        'dupCount': summary['duplicateCount'] ?? 0,
+        'unmatchedCount': summary['unmatchedCount'] ?? 0,
+        'totalPosted': ((summary['totalPostedTzs'] as num?) ?? 0).toStringAsFixed(2),
+        'summary': jsonEncode(summary),
+      },
+    );
+    return record;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> listStatementImports(String schoolId) async {
+    final conn = await _db.connection();
+    final res = await conn.execute(
+      '''
+      SELECT id, school_id, imported_by, file_name, total_rows, posted_count,
+             duplicate_count, unmatched_count, total_posted_tzs, summary_json, imported_at
+      FROM bank_statement_imports
+      WHERE school_id = :schoolId
+      ORDER BY imported_at DESC
+      LIMIT 50
+      ''',
+      {'schoolId': schoolId},
+    );
+    return res.rows.map((r) {
+      final d = r.assoc();
+      return {
+        'id': d['id'] ?? '',
+        'schoolId': d['school_id'] ?? '',
+        'importedBy': d['imported_by'] ?? '',
+        'fileName': d['file_name'] ?? '',
+        'totalRows': int.tryParse('${d['total_rows'] ?? 0}') ?? 0,
+        'postedCount': int.tryParse('${d['posted_count'] ?? 0}') ?? 0,
+        'duplicateCount': int.tryParse('${d['duplicate_count'] ?? 0}') ?? 0,
+        'unmatchedCount': int.tryParse('${d['unmatched_count'] ?? 0}') ?? 0,
+        'totalPostedTzs': double.tryParse('${d['total_posted_tzs'] ?? 0}') ?? 0,
+        'importedAt': d['imported_at']?.toString() ?? '',
+      };
+    }).toList();
+  }
+
+  @override
   Future<Map<String, dynamic>> registerPayment({
     required String invoiceId,
     required double amount,
@@ -670,9 +840,15 @@ class MysqlFinanceRepository implements FinanceRepository {
     required String schoolId,
     required String actorUserId,
     String? controlNumber,
+    String? bankReference,
   }) async {
     if (invoiceId.isEmpty) throw StateError('invoiceId is required');
     if (amount <= 0) throw StateError('amount must be positive');
+
+    final trimmedRef = bankReference?.trim();
+    if (trimmedRef != null && trimmedRef.isNotEmpty && await hasBankReference(schoolId, trimmedRef)) {
+      throw StateError('Duplicate bank reference: $trimmedRef');
+    }
 
     final normalizedMethod = method.trim().toUpperCase();
     final conn = await _db.connection();
@@ -694,8 +870,8 @@ class MysqlFinanceRepository implements FinanceRepository {
     final paymentId = _uuid.v4();
     await conn.execute(
       '''
-      INSERT INTO payments (id, invoice_id, amount, method, control_number, status, paid_at, received_by_user_id)
-      VALUES (:id, :invoiceId, :amount, :method, :controlNumber, 'POSTED', NOW(), :receiver)
+      INSERT INTO payments (id, invoice_id, amount, method, control_number, bank_reference, status, paid_at, received_by_user_id)
+      VALUES (:id, :invoiceId, :amount, :method, :controlNumber, :bankReference, 'POSTED', NOW(), :receiver)
       ''',
       {
         'id': paymentId,
@@ -703,6 +879,7 @@ class MysqlFinanceRepository implements FinanceRepository {
         'amount': amount.toStringAsFixed(2),
         'method': normalizedMethod,
         'controlNumber': controlNumber?.trim().isNotEmpty == true ? controlNumber!.trim() : null,
+        'bankReference': (trimmedRef != null && trimmedRef.isNotEmpty) ? trimmedRef : null,
         'receiver': receiverUserId,
       },
     );

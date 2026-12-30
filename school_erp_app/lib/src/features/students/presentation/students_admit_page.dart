@@ -34,6 +34,7 @@ class _StudentsAdmitPageState extends ConsumerState<StudentsAdmitPage> with Sing
   late final TabController _tabs;
 
   final _admissionNo = TextEditingController();
+  final _bankControlNumber = TextEditingController();
   final _firstName = TextEditingController();
   final _middleName = TextEditingController();
   final _lastName = TextEditingController();
@@ -123,7 +124,7 @@ class _StudentsAdmitPageState extends ConsumerState<StudentsAdmitPage> with Sing
   void dispose() {
     _tabs.dispose();
     for (final c in [
-      _admissionNo, _firstName, _middleName, _lastName, _dateOfBirth, _nationalityOther,
+      _admissionNo, _bankControlNumber, _firstName, _middleName, _lastName, _dateOfBirth, _nationalityOther,
       _nidaNumber, _birthCertificateNo, _phone, _email, _address, _district, _ward,
       _previousSchool, _previousSchoolHeadmasterPhone, _fatherFirstName, _fatherMiddleName, _fatherLastName, _fatherPhone,
       _fatherEmail, _fatherOccupation, _fatherNida, _motherFirstName, _motherMiddleName,
@@ -202,6 +203,7 @@ class _StudentsAdmitPageState extends ConsumerState<StudentsAdmitPage> with Sing
     try {
       final registration = StudentRegistration(
         admissionNo: _admissionNo.text.trim(),
+        bankControlNumber: _trimOrNull(_bankControlNumber.text),
         firstName: _firstName.text.trim(),
         middleName: _trimOrNull(_middleName.text),
         lastName: _lastName.text.trim(),
@@ -398,6 +400,14 @@ class _StudentsAdmitPageState extends ConsumerState<StudentsAdmitPage> with Sing
                 controller: _admissionNo,
                 decoration: InputDecoration(labelText: context.l10n.admitAdmissionNumber),
                 validator: _req,
+              ),
+              const SizedBox(height: AppSpacing.md),
+              TextFormField(
+                controller: _bankControlNumber,
+                decoration: const InputDecoration(
+                  labelText: 'Permanent Bank Control Number (Optional)',
+                  hintText: 'e.g. 991230004567',
+                ),
               ),
               const SizedBox(height: AppSpacing.md),
               TextFormField(

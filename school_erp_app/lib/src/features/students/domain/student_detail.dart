@@ -3,6 +3,7 @@ class StudentDetail {
   const StudentDetail({
     required this.id,
     required this.admissionNo,
+    this.bankControlNumber,
     required this.fullName,
     required this.firstName,
     this.middleName,
@@ -39,6 +40,7 @@ class StudentDetail {
 
   final String id;
   final String admissionNo;
+  final String? bankControlNumber;
   final String fullName;
   final String firstName;
   final String? middleName;
@@ -76,6 +78,7 @@ class StudentDetail {
     return StudentDetail(
       id: json['id'] as String? ?? '',
       admissionNo: json['admissionNo'] as String? ?? '',
+      bankControlNumber: (json['bankControlNumber'] ?? json['controlNumber'])?.toString(),
       fullName: json['fullName'] as String? ??
           [
             json['firstName'] as String? ?? '',

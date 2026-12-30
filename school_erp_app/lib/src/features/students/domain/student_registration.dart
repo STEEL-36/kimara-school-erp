@@ -2,6 +2,7 @@
 class StudentRegistration {
   const StudentRegistration({
     required this.admissionNo,
+    this.bankControlNumber,
     required this.firstName,
     this.middleName,
     required this.lastName,
@@ -69,6 +70,7 @@ class StudentRegistration {
   });
 
   final String admissionNo;
+  final String? bankControlNumber;
   final String firstName;
   final String? middleName;
   final String lastName;
@@ -136,6 +138,7 @@ class StudentRegistration {
 
   Map<String, dynamic> toJson() => {
         'admissionNo': admissionNo,
+        if (bankControlNumber != null && bankControlNumber!.isNotEmpty) 'bankControlNumber': bankControlNumber,
         'firstName': firstName,
         if (middleName != null && middleName!.isNotEmpty) 'middleName': middleName,
         'lastName': lastName,
@@ -205,6 +208,7 @@ class StudentRegistration {
   factory StudentRegistration.fromJson(Map<String, dynamic> json) {
     return StudentRegistration(
       admissionNo: json['admissionNo'] as String? ?? '',
+      bankControlNumber: (json['bankControlNumber'] ?? json['controlNumber'])?.toString(),
       firstName: json['firstName'] as String? ?? '',
       middleName: json['middleName'] as String?,
       lastName: json['lastName'] as String? ?? '',

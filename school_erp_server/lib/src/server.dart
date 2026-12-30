@@ -266,7 +266,10 @@ class SchoolErpServer {
         ),
         _settingsService = SettingsService(_buildSettingsRepository(env)),
         _notificationService = NotificationService(),
-        _financeService = FinanceService(_buildFinanceRepository(env)),
+        _financeService = FinanceService(
+          _buildFinanceRepository(env),
+          students: _buildStudentRepository(env),
+        ),
         _feeAdjustments = buildFeeAdjustmentsRepository(env),
         _auditEvents = _buildAuditEventRepository(env),
         _escalationEventRepository = _buildEscalationEventRepository(env),
@@ -2802,6 +2805,106 @@ class SchoolErpServer {
               ? await billing.listBillingRuns(tenant.activeSchoolId)
               : await (billing as InMemoryFeeBillingService).listBillingRuns(tenant.activeSchoolId);
           _writeJson(request.response, HttpStatus.ok, {'items': items});
+          return;
+        }
+        if (path == '/api/v1/finance/payments/by-control-number' && method == 'POST') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canCollectStudentFees(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Cashier role required'});
+            return;
+          }
+          final body = await utf8.decoder.bind(request).join();
+          final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
+          try {
+            final applied = await _financeService.payByControlNumber(
+              schoolId: tenant.activeSchoolId,
+              controlNumber: (data['controlNumber'] as String?) ?? '',
+              amount: ((data['amount'] as num?) ?? (data['amountTzs'] as num?) ?? 0).toDouble(),
+              method: (data['method'] as String?) ?? 'BANK',
+              bankReference: data['bankReference']?.toString(),
+              receiverUserId: tenant.userId,
+              actorUserId: tenant.userId,
+            );
+            await _recordAuditEvent(
+              actorUserId: tenant.userId,
+              actorRole: tenant.activeRole.name,
+              action: 'FINANCE_PAYMENT_BY_CONTROL_NUMBER',
+              resourceType: 'student',
+              resourceId: '${applied['studentId'] ?? ''}',
+              afterData: applied,
+              metadata: {'path': path},
+            );
+            _writeJson(request.response, HttpStatus.ok, applied);
+          } on StateError catch (e) {
+            _writeJson(request.response, HttpStatus.badRequest, {'error': e.message});
+          }
+          return;
+        }
+        if (path == '/api/v1/finance/bank-statements/imports' && method == 'GET') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canViewDailyCashReport(tenant.activeRole) &&
+              !_rbac.canViewAccountingReports(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Finance/Cashier role required'});
+            return;
+          }
+          _writeJson(
+            request.response,
+            HttpStatus.ok,
+            {'items': await _financeService.listStatementImports(tenant.activeSchoolId)},
+          );
+          return;
+        }
+        if (path == '/api/v1/finance/bank-statements/import' && method == 'POST') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canCollectStudentFees(tenant.activeRole) &&
+              !_rbac.canManageAccountingLedgerAndReconciliation(tenant.activeRole)) {
+            _writeJson(
+              request.response,
+              HttpStatus.forbidden,
+              {'error': 'Cashier or Chief Accountant role required'},
+            );
+            return;
+          }
+          final body = await utf8.decoder.bind(request).join();
+          final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
+          try {
+            final result = await _financeService.importBankStatementInstallments(
+              schoolId: tenant.activeSchoolId,
+              actorUserId: tenant.userId,
+              fileName: data['fileName']?.toString() ?? 'statement.csv',
+              fileBase64: data['fileBase64']?.toString(),
+              lines: (data['lines'] as List<dynamic>?)
+                  ?.whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList(),
+            );
+            await _recordAuditEvent(
+              actorUserId: tenant.userId,
+              actorRole: tenant.activeRole.name,
+              action: 'FINANCE_BANK_STATEMENT_IMPORT',
+              resourceType: 'bank_statement_import',
+              resourceId: '${result['id'] ?? ''}',
+              afterData: result,
+              metadata: {'path': path},
+            );
+            _writeJson(request.response, HttpStatus.ok, result);
+          } on ArgumentError catch (e) {
+            _writeJson(request.response, HttpStatus.badRequest, {'error': '${e.message}'});
+          } on StateError catch (e) {
+            _writeJson(request.response, HttpStatus.badRequest, {'error': e.message});
+          }
           return;
         }
         if (path == '/api/v1/finance/payments' && method == 'GET') {

@@ -9,6 +9,7 @@ class StudentRegistration {
     this.division = 'PRIMARY',
     this.boardingStatus = 'DAY',
     required this.admissionNo,
+    this.bankControlNumber,
     required this.firstName,
     this.middleName,
     required this.lastName,
@@ -103,6 +104,7 @@ class StudentRegistration {
   final String division;
   final String boardingStatus;
   final String admissionNo;
+  final String? bankControlNumber;
   final String firstName;
   final String? middleName;
   final String lastName;
@@ -205,6 +207,7 @@ class StudentRegistration {
   StudentSummary toSummary() => StudentSummary(
         id: id,
         admissionNo: admissionNo,
+        bankControlNumber: bankControlNumber,
         fullName: fullName,
         studentType: studentType,
         className: className,
@@ -220,6 +223,7 @@ class StudentRegistration {
         'division': division,
         'boardingStatus': boardingStatus,
         'admissionNo': admissionNo,
+        'bankControlNumber': bankControlNumber,
         'firstName': firstName,
         'middleName': middleName,
         'lastName': lastName,
@@ -319,6 +323,7 @@ class StudentRegistration {
       boardingStatus: json['boardingStatus'] as String? ??
           (((json['studentType'] as String?) == 'BOARDING') ? 'BOARDING' : 'DAY'),
       admissionNo: json['admissionNo'] as String? ?? '',
+      bankControlNumber: (json['bankControlNumber'] ?? json['controlNumber'])?.toString().trim(),
       firstName: json['firstName'] as String? ?? '',
       middleName: json['middleName'] as String?,
       lastName: json['lastName'] as String? ?? '',

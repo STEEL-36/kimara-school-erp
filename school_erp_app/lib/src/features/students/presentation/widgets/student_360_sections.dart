@@ -314,6 +314,9 @@ class Student360FinanceTab extends StatelessWidget {
     final totalDue = invoices.fold<double>(0, (s, i) => s + (i['amountDue'] as num? ?? 0).toDouble());
     final totalPaid = invoices.fold<double>(0, (s, i) => s + (i['amountPaid'] as num? ?? 0).toDouble());
     final balance = totalDue - totalPaid;
+    final ctrlNo = invoices
+        .map((i) => i['bankControlNumber']?.toString() ?? '')
+        .firstWhere((c) => c.isNotEmpty, orElse: () => '');
 
     return ListView(
       children: [
@@ -321,6 +324,16 @@ class Student360FinanceTab extends StatelessWidget {
           spacing: AppSpacing.md,
           runSpacing: AppSpacing.md,
           children: [
+            if (ctrlNo.isNotEmpty)
+              SizedBox(
+                width: 240,
+                child: PremiumKpiCard(
+                  label: 'Bank Control No.',
+                  value: ctrlNo,
+                  icon: Icons.confirmation_number_outlined,
+                  accentColor: AppColors.seed,
+                ),
+              ),
             SizedBox(
               width: 200,
               child: PremiumKpiCard(

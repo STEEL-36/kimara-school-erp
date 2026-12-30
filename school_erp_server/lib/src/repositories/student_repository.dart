@@ -16,6 +16,7 @@ abstract class StudentRepository {
   Future<List<StudentSummary>> listStudentsForParent(String parentUserId);
   Future<String?> findParentUserIdByAdmissionNo(String admissionNo);
   Future<String?> findSchoolIdByAdmissionNo(String admissionNo);
+  Future<StudentRegistration?> findStudentByControlNumber(String schoolId, String controlNumber);
   Future<StudentRegistration> createStudent(StudentRegistration registration);
   Future<StudentRegistration?> getStudent(String id);
   Future<StudentRegistration> saveStudent(StudentRegistration registration);
@@ -106,12 +107,25 @@ class InMemoryStudentRepository implements StudentRepository {
     return _registrations.values
         .where((s) => s.schoolId == schoolId)
         .where((s) {
-          final haystack = '${s.fullName} ${s.admissionNo} ${s.className} ${s.streamName}'.toLowerCase();
+          final haystack =
+              '${s.fullName} ${s.admissionNo} ${s.bankControlNumber ?? ''} ${s.className} ${s.streamName}'
+                  .toLowerCase();
           return haystack.contains(q);
         })
         .take(limit)
         .map((e) => e.toSummary())
         .toList();
+  }
+
+  @override
+  Future<StudentRegistration?> findStudentByControlNumber(String schoolId, String controlNumber) async {
+    final needle = controlNumber.trim().toUpperCase();
+    if (needle.isEmpty) return null;
+    for (final entry in _registrations.values) {
+      if (entry.schoolId != schoolId) continue;
+      if ((entry.bankControlNumber ?? '').trim().toUpperCase() == needle) return entry;
+    }
+    return null;
   }
 
   static final _parentLinks = <String, List<String>>{};
@@ -177,6 +191,13 @@ class InMemoryStudentRepository implements StudentRepository {
     if (_registrations.values.any((s) => s.admissionNo == registration.admissionNo)) {
       throw StateError('Admission number already exists');
     }
+    final ctrl = (registration.bankControlNumber ?? '').trim().toUpperCase();
+    if (ctrl.isNotEmpty &&
+        _registrations.values.any(
+          (s) => s.schoolId == registration.schoolId && (s.bankControlNumber ?? '').trim().toUpperCase() == ctrl,
+        )) {
+      throw StateError('Bank control number already assigned to another student');
+    }
     _registrations[registration.id] = registration;
     return registration;
   }
@@ -186,6 +207,16 @@ class InMemoryStudentRepository implements StudentRepository {
 
   @override
   Future<StudentRegistration> saveStudent(StudentRegistration registration) async {
+    final ctrl = (registration.bankControlNumber ?? '').trim().toUpperCase();
+    if (ctrl.isNotEmpty &&
+        _registrations.values.any(
+          (s) =>
+              s.id != registration.id &&
+              s.schoolId == registration.schoolId &&
+              (s.bankControlNumber ?? '').trim().toUpperCase() == ctrl,
+        )) {
+      throw StateError('Bank control number already assigned to another student');
+    }
     _registrations[registration.id] = registration;
     return registration;
   }
@@ -377,13 +408,14 @@ class MysqlStudentRepository implements StudentRepository {
     final conn = await _db.connection();
     final result = await conn.execute(
       '''
-      SELECT id, school_id, admission_no, first_name, last_name,
+      SELECT id, school_id, admission_no, bank_control_number, first_name, last_name,
              student_type, class_name, stream_name, registration_json
       FROM students
       WHERE school_id = :schoolId
         AND (
           LOWER(CONCAT(first_name, ' ', last_name)) LIKE :pattern
           OR LOWER(admission_no) LIKE :pattern
+          OR LOWER(COALESCE(bank_control_number, '')) LIKE :pattern
           OR LOWER(class_name) LIKE :pattern
           OR LOWER(stream_name) LIKE :pattern
         )
@@ -418,6 +450,37 @@ class MysqlStudentRepository implements StudentRepository {
         .whereType<StudentRegistration>()
         .map((e) => e.toSummary())
         .toList();
+  }
+
+  @override
+  Future<StudentRegistration?> findStudentByControlNumber(String schoolId, String controlNumber) async {
+    final needle = controlNumber.trim();
+    if (needle.isEmpty) return null;
+    final conn = await _db.connection();
+    try {
+      final result = await conn.execute(
+        '''
+        SELECT id, school_id, admission_no, bank_control_number, first_name, last_name,
+               student_type, class_name, stream_name, registration_json
+        FROM students
+        WHERE school_id = :schoolId AND UPPER(TRIM(COALESCE(bank_control_number, ''))) = UPPER(TRIM(:ctrl))
+        LIMIT 1
+        ''',
+        {'schoolId': schoolId, 'ctrl': needle},
+      );
+      if (result.rows.isNotEmpty) {
+        return _registrationFromRow(result.rows.first.assoc());
+      }
+    } on Object {
+      // Fall back to scanning registrations below if column not yet migrated.
+    }
+    final all = await _allRegistrations(schoolId: schoolId);
+    for (final s in all) {
+      if ((s.bankControlNumber ?? '').trim().toUpperCase() == needle.toUpperCase()) {
+        return s;
+      }
+    }
+    return null;
   }
 
   @override
@@ -514,15 +577,16 @@ class MysqlStudentRepository implements StudentRepository {
     final conn = await _db.connection();
     final createdAt = DateTime.now().toUtc().toIso8601String().substring(0, 19);
     final registrationJson = jsonEncode(registration.toJson());
+    final ctrl = (registration.bankControlNumber ?? '').trim();
     try {
       await conn.execute(
         '''
         INSERT INTO students (
-          id, school_id, admission_no, first_name, last_name,
+          id, school_id, admission_no, bank_control_number, first_name, last_name,
           student_type, class_name, stream_name, created_at, registration_json
         )
         VALUES (
-          :id, :schoolId, :admissionNo, :firstName, :lastName,
+          :id, :schoolId, :admissionNo, :bankControlNumber, :firstName, :lastName,
           :studentType, :className, :streamName, :createdAt, :registrationJson
         )
         ''',
@@ -530,6 +594,7 @@ class MysqlStudentRepository implements StudentRepository {
           'id': registration.id,
           'schoolId': registration.schoolId,
           'admissionNo': registration.admissionNo,
+          'bankControlNumber': ctrl.isEmpty ? null : ctrl,
           'firstName': registration.firstName,
           'lastName': registration.lastName,
           'studentType': registration.studentType,
@@ -586,11 +651,14 @@ class MysqlStudentRepository implements StudentRepository {
   Future<StudentRegistration> saveStudent(StudentRegistration registration) async {
     final conn = await _db.connection();
     final registrationJson = jsonEncode(registration.toJson());
+    final ctrl = (registration.bankControlNumber ?? '').trim();
     try {
       await conn.execute(
         '''
         UPDATE students
-        SET admission_no = :admissionNo, first_name = :firstName, last_name = :lastName,
+        SET admission_no = :admissionNo,
+            bank_control_number = :bankControlNumber,
+            first_name = :firstName, last_name = :lastName,
             student_type = :studentType, class_name = :className, stream_name = :streamName,
             registration_json = :registrationJson
         WHERE id = :id
@@ -598,6 +666,7 @@ class MysqlStudentRepository implements StudentRepository {
         {
           'id': registration.id,
           'admissionNo': registration.admissionNo,
+          'bankControlNumber': ctrl.isEmpty ? null : ctrl,
           'firstName': registration.firstName,
           'lastName': registration.lastName,
           'studentType': registration.studentType,
@@ -678,6 +747,10 @@ class MysqlStudentRepository implements StudentRepository {
 
   Future<dynamic> _queryStudentRegistrations(dynamic conn, {String? schoolId}) async {
     const withJson = '''
+            SELECT id, school_id, admission_no, bank_control_number, first_name, last_name,
+                   student_type, class_name, stream_name, registration_json
+            FROM students''';
+    const withoutControl = '''
             SELECT id, school_id, admission_no, first_name, last_name,
                    student_type, class_name, stream_name, registration_json
             FROM students''';
@@ -690,7 +763,11 @@ class MysqlStudentRepository implements StudentRepository {
     try {
       return await conn.execute('$withJson$where', params);
     } on Object {
-      return conn.execute('$withoutJson$where', params);
+      try {
+        return await conn.execute('$withoutControl$where', params);
+      } on Object {
+        return conn.execute('$withoutJson$where', params);
+      }
     }
   }
 
@@ -698,11 +775,15 @@ class MysqlStudentRepository implements StudentRepository {
     final id = data['id']?.toString() ?? '';
     if (id.isEmpty) return null;
 
+    final colCtrl = data['bank_control_number']?.toString().trim();
     final rawJson = data['registration_json'];
     if (rawJson != null && rawJson.toString().isNotEmpty) {
       try {
-        final decoded = rawJson is String ? jsonDecode(rawJson) : rawJson;
-        return StudentRegistration.fromJson(Map<String, dynamic>.from(decoded as Map));
+        final decoded = Map<String, dynamic>.from((rawJson is String ? jsonDecode(rawJson) : rawJson) as Map);
+        if (colCtrl != null && colCtrl.isNotEmpty && (decoded['bankControlNumber']?.toString().trim().isEmpty ?? true)) {
+          decoded['bankControlNumber'] = colCtrl;
+        }
+        return StudentRegistration.fromJson(decoded);
       } catch (_) {
         // Fall through to column-based reconstruction.
       }
@@ -713,6 +794,7 @@ class MysqlStudentRepository implements StudentRepository {
       id: id,
       schoolId: data['school_id']?.toString() ?? '',
       admissionNo: data['admission_no']?.toString() ?? '',
+      bankControlNumber: (colCtrl != null && colCtrl.isNotEmpty) ? colCtrl : null,
       firstName: data['first_name']?.toString() ?? '',
       lastName: data['last_name']?.toString() ?? '',
       gender: 'MALE',

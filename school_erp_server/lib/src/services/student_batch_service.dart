@@ -115,6 +115,7 @@ class StudentBatchService {
 
   static const List<_BatchColumnSpec> _schema = [
     _BatchColumnSpec('admissionNo', '', false, 'Leave blank to auto-generate (ADM-YYYYMMDD-row-seq)'),
+    _BatchColumnSpec('bankControlNumber', '', false, 'Permanent bank control number assigned to this student for installment fee payments'),
     _BatchColumnSpec('firstName', 'Example', true, 'Student given name'),
     _BatchColumnSpec('middleName', 'Middle', false, 'Optional middle name'),
     _BatchColumnSpec('lastName', 'Student', true, 'Student surname'),
@@ -615,6 +616,7 @@ class StudentBatchService {
 
     return {
       'admissionNo': admissionNo.isNotEmpty ? admissionNo : _generatedAdmissionNo(rowNumber),
+      if ((data['bankControlNumber'] ?? '').isNotEmpty) 'bankControlNumber': data['bankControlNumber'],
       'firstName': data['firstName'] ?? '',
       if ((data['middleName'] ?? '').isNotEmpty) 'middleName': data['middleName'],
       'lastName': data['lastName'] ?? '',
@@ -954,6 +956,11 @@ class StudentBatchService {
       value.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 
   static String? _canonicalField(String normalizedHeader) {
+    if (normalizedHeader == 'controlnumber' ||
+        normalizedHeader == 'controlno' ||
+        normalizedHeader == 'bankcontrolno') {
+      return 'bankControlNumber';
+    }
     for (final column in _schema) {
       if (_normalizeHeader(column.key) == normalizedHeader) return column.key;
     }

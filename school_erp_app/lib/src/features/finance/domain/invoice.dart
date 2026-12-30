@@ -7,6 +7,7 @@ class Invoice {
     required this.amountDue,
     required this.amountPaid,
     required this.status,
+    this.bankControlNumber,
   });
 
   final String id;
@@ -16,4 +17,5 @@ class Invoice {
   final double amountDue;
   final double amountPaid;
   final String status;
+  final String? bankControlNumber;
 }
