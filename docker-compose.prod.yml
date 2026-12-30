@@ -1,6 +1,6 @@
-# Production override stack:
+# Production override stack (behind existing BillNasi Nginx reverse proxy):
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
-# Requires: JWT_SECRET, MYSQL_ROOT_PASSWORD, DB_PASS, CORS_ALLOWED_ORIGINS, APP_DOMAIN
+# Requires: JWT_SECRET, MYSQL_ROOT_PASSWORD, DB_PASS, REDIS_PASSWORD, CORS_ALLOWED_ORIGINS
 
 services:
   mysql:
@@ -12,13 +12,30 @@ services:
       MYSQL_PASSWORD: ${DB_PASS:?Set strong DB_PASS}
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h localhost -u$$MYSQL_USER -p$$MYSQL_PASSWORD"]
+    networks:
+      - default
 
   redis:
     ports: !reset []
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Set strong REDIS_PASSWORD}
     command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?Set strong REDIS_PASSWORD}"]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - default
 
   server:
     ports: !reset []
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       APP_ENV: "production"
       USE_MYSQL_REPOSITORIES: "true"
@@ -41,26 +58,29 @@ services:
       timeout: 5s
       retries: 8
       start_period: 25s
+    networks:
+      default:
+        aliases:
+          - kimara-api
+      billnasi_billnasi_internal:
+        aliases:
+          - kimara-api
 
   flutter_web:
     ports: !reset []
-
-  caddy:
-    image: caddy:2-alpine
-    container_name: school_erp_caddy
-    restart: unless-stopped
-    depends_on:
-      flutter_web:
-        condition: service_started
-    environment:
-      APP_DOMAIN: ${APP_DOMAIN:-localhost}
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/index.html || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    networks:
+      default:
+        aliases:
+          - kimara-web
+      billnasi_billnasi_internal:
+        aliases:
+          - kimara-web
 
   prometheus:
     image: prom/prometheus:v2.54.1
@@ -75,6 +95,8 @@ services:
       - prometheus_data:/prometheus
     ports:
       - "127.0.0.1:9090:9090"
+    networks:
+      - default
 
   db_backup:
     image: mysql:8.4
@@ -95,8 +117,13 @@ services:
       - ./backups:/backups
       - ./scripts/backup-mysql.sh:/usr/local/bin/backup-mysql.sh:ro
     entrypoint: ["/bin/bash", "-c", "while true; do /usr/local/bin/backup-mysql.sh || true; sleep $${BACKUP_INTERVAL_SECONDS:-86400}; done"]
+    networks:
+      - default
 
 volumes:
-  caddy_data:
-  caddy_config:
   prometheus_data:
+
+networks:
+  default:
+  billnasi_billnasi_internal:
+    external: true
