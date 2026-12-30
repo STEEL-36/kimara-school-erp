@@ -2,10 +2,16 @@ import 'dart:convert';
 
 import 'package:archive/archive.dart';
 import 'package:excel/excel.dart';
+import 'package:school_erp_server/src/repositories/catalog_store.dart';
+import 'package:school_erp_server/src/repositories/school_config_repository.dart';
 import 'package:school_erp_server/src/repositories/user_repository.dart';
 import 'package:school_erp_server/src/services/fee_billing_service.dart';
+import 'package:school_erp_server/src/services/head_boarding_service.dart';
+import 'package:school_erp_server/src/services/head_driver_service.dart';
+import 'package:school_erp_server/src/services/hr_service.dart';
 import 'package:school_erp_server/src/services/in_memory_fee_billing_service.dart';
 import 'package:school_erp_server/src/services/school_user_provisioning_service.dart';
+import 'package:school_erp_server/src/services/student_batch_template_data.dart';
 import 'package:school_erp_server/src/services/student_service.dart';
 
 class StudentBatchRowError {
@@ -57,14 +63,29 @@ class StudentBatchService {
     SchoolUserProvisioningService? userProvisioning,
     UserRepository? users,
     Object? feeBilling,
+    HeadDriverService? headDriver,
+    HeadBoardingService? headBoarding,
+    HrService? hr,
+    CatalogStore? catalog,
+    SchoolConfigRepository? schoolConfig,
   })  : _userProvisioning = userProvisioning,
         _users = users,
-        _feeBilling = feeBilling;
+        _feeBilling = feeBilling,
+        _headDriver = headDriver,
+        _headBoarding = headBoarding,
+        _hr = hr,
+        _catalog = catalog,
+        _schoolConfig = schoolConfig;
 
   final StudentService _studentService;
   SchoolUserProvisioningService? _userProvisioning;
   UserRepository? _users;
   Object? _feeBilling;
+  HeadDriverService? _headDriver;
+  HeadBoardingService? _headBoarding;
+  HrService? _hr;
+  CatalogStore? _catalog;
+  SchoolConfigRepository? _schoolConfig;
 
   void bindUserProvisioning(SchoolUserProvisioningService? service, {UserRepository? users}) {
     _userProvisioning = service;
@@ -73,106 +94,54 @@ class StudentBatchService {
 
   void bindFeeBilling(Object? feeBillingService) => _feeBilling = feeBillingService;
 
+  void bindTemplateDataSources({
+    HeadDriverService? headDriver,
+    HeadBoardingService? headBoarding,
+    HrService? hr,
+    CatalogStore? catalog,
+    SchoolConfigRepository? schoolConfig,
+  }) {
+    if (headDriver != null) _headDriver = headDriver;
+    if (headBoarding != null) _headBoarding = headBoarding;
+    if (hr != null) _hr = hr;
+    if (catalog != null) _catalog = catalog;
+    if (schoolConfig != null) _schoolConfig = schoolConfig;
+  }
+
   static const templateFileName = 'student_batch_registration_template.xlsx';
   static const dataSheetName = 'Students';
   static const optionsSheetName = 'Options';
   static const int _templateValidationLastRow = 500;
-
-  static const Map<String, List<String>> _dropdownOptions = {
-    'gender': ['MALE', 'FEMALE'],
-    'religion': ['Christianity', 'Islam', 'Hinduism', 'Traditional', 'Other'],
-    'bloodGroup': ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'UNKNOWN'],
-    'academicUnit': ['LOWER', 'SECONDARY'],
-    'division': ['PRE_PRIMARY', 'PRIMARY', 'SECONDARY', 'A_LEVEL'],
-    'className': [
-      'Baby Class',
-      'Middle Class',
-      'Pre-Unit',
-      'Pre-Primary',
-      'Standard I',
-      'Standard II',
-      'Standard III',
-      'Standard IV',
-      'Standard V',
-      'Standard VI',
-      'Standard VII',
-      'Form 1',
-      'Form 2',
-      'Form 3',
-      'Form 4',
-      'Form 5',
-      'Form 6',
-    ],
-    'streamName': ['A', 'B', 'C', 'D', 'E'],
-    'studentType': ['DAY_SCHOLAR', 'BOARDING'],
-    'transferStatus': ['NO', 'YES', 'NOT_APPLICABLE', 'PENDING', 'APPROVED'],
-    'region': [
-      'Arusha',
-      'Dar es Salaam',
-      'Dodoma',
-      'Geita',
-      'Iringa',
-      'Kagera',
-      'Katavi',
-      'Kigoma',
-      'Kilimanjaro',
-      'Lindi',
-      'Manyara',
-      'Mara',
-      'Mbeya',
-      'Morogoro',
-      'Mtwara',
-      'Mwanza',
-      'Njombe',
-      'Pemba North',
-      'Pemba South',
-      'Pwani',
-      'Rukwa',
-      'Ruvuma',
-      'Shinyanga',
-      'Simiyu',
-      'Singida',
-      'Songwe',
-      'Tabora',
-      'Tanga',
-      'Zanzibar North',
-      'Zanzibar South',
-      'Zanzibar Urban/West',
-    ],
-    'fatherLivingStatus': ['ALIVE', 'DECEASED'],
-    'motherLivingStatus': ['ALIVE', 'DECEASED'],
-    'primaryContact': ['FATHER', 'MOTHER', 'GUARDIAN'],
-    'transportRequired': ['NO', 'YES'],
-  };
 
   static const List<_BatchColumnSpec> _schema = [
     _BatchColumnSpec('admissionNo', '', false, 'Leave blank to auto-generate (ADM-YYYYMMDD-row-seq)'),
     _BatchColumnSpec('firstName', 'Example', true, 'Student given name'),
     _BatchColumnSpec('middleName', 'Middle', false, 'Optional middle name'),
     _BatchColumnSpec('lastName', 'Student', true, 'Student surname'),
-    _BatchColumnSpec('gender', 'FEMALE', true, 'MALE or FEMALE'),
+    _BatchColumnSpec('gender', 'FEMALE', true, 'Choose from dropdown: MALE or FEMALE'),
     _BatchColumnSpec('dateOfBirth', '2010-05-15', true, 'YYYY-MM-DD'),
-    _BatchColumnSpec('nationality', 'Tanzanian', false, 'Defaults to Tanzanian if blank'),
-    _BatchColumnSpec('religion', 'Islam', false, 'Christianity, Islam, Hinduism, Traditional, Other'),
+    _BatchColumnSpec('nationality', 'Tanzanian', false, 'Choose from nationality dropdown (defaults to Tanzanian if blank)'),
+    _BatchColumnSpec('religion', 'Islam', false, 'Choose from dropdown: Christianity, Islam, Hinduism, Traditional, Other'),
     _BatchColumnSpec('nidaNumber', '', false, 'Optional student NIDA (20 digits)'),
     _BatchColumnSpec('birthCertificateNo', '', false, 'Optional birth certificate number'),
-    _BatchColumnSpec('bloodGroup', '', false, 'Optional blood group (e.g. O+, A+)'),
+    _BatchColumnSpec('bloodGroup', '', false, 'Choose blood group from dropdown (e.g. O+, A+)'),
     _BatchColumnSpec('studentPhone', '', false, 'Optional student phone number'),
     _BatchColumnSpec('studentEmail', 'example.student@school.tz', false, 'Optional student login email (creates Student Portal login automatically)'),
-    _BatchColumnSpec('academicUnit', '', false, 'LOWER or SECONDARY (auto-inferred from className if blank)'),
-    _BatchColumnSpec('division', '', false, 'PRE_PRIMARY, PRIMARY, SECONDARY, or A_LEVEL (auto-inferred if blank)'),
-    _BatchColumnSpec('className', 'Form 1', true, 'e.g. Pre-Primary, Standard I-VII, Form 1-6'),
-    _BatchColumnSpec('streamName', 'A', true, 'e.g. A, B, C, D'),
+    _BatchColumnSpec('academicUnit', '', false, 'Dropdown: LOWER or SECONDARY (auto-inferred from className if blank)'),
+    _BatchColumnSpec('division', '', false, 'Dropdown: PRE_PRIMARY, PRIMARY, SECONDARY, or A_LEVEL (auto-inferred if blank)'),
+    _BatchColumnSpec('className', 'Form 1', true, 'Choose class from dropdown (e.g. Pre-Primary, Standard I-VII, Form 1-6)'),
+    _BatchColumnSpec('streamName', 'A', true, 'Choose stream from dropdown (e.g. A, B, C, D)'),
     _BatchColumnSpec('academicYear', '2026', true, 'e.g. 2026 or 2025-2026'),
     _BatchColumnSpec('admissionDate', '', false, 'YYYY-MM-DD (defaults to today if blank)'),
-    _BatchColumnSpec('studentType', 'DAY_SCHOLAR', true, 'DAY_SCHOLAR or BOARDING'),
-    _BatchColumnSpec('transferStatus', 'NO', false, 'NO or YES'),
-    _BatchColumnSpec('previousSchool', '', false, 'Required if transferStatus is YES'),
+    _BatchColumnSpec('studentType', 'DAY_SCHOLAR', true, 'Choose from dropdown: DAY_SCHOLAR or BOARDING'),
+    _BatchColumnSpec('transferStatus', 'NO', false, 'Choose from dropdown: NO or YES'),
+    _BatchColumnSpec('previousSchool', '', false, 'Required if transferStatus is YES / PENDING / APPROVED'),
     _BatchColumnSpec('previousSchoolHeadmasterPhone', '', false, 'Optional previous headmaster contact'),
-    _BatchColumnSpec('region', 'Dar es Salaam', false, 'Home region'),
-    _BatchColumnSpec('district', 'Kinondoni', false, 'Home district'),
-    _BatchColumnSpec('ward', '', false, 'Home ward'),
-    _BatchColumnSpec('address', '', false, 'Physical home address'),
+    _BatchColumnSpec('region', 'Pwani', false, 'Day students (DAY_SCHOLAR) are Pwani only; Boarding students may choose any Tanzania region (filters District dropdown)'),
+    _BatchColumnSpec('district', 'Chalinze', false, 'Choose district for the selected region (e.g. Chalinze in Pwani)'),
+    _BatchColumnSpec('ward', 'Bwilingu', false, 'Choose ward for the selected district (e.g. Bwilingu, Msoga, Lugoba, or other districts across Tanzania)'),
+    _BatchColumnSpec('villageStreet', 'Chalinze Junction', false, 'Choose village / street for the selected ward or type custom'),
+    _BatchColumnSpec('address', '', false, 'Optional physical house/plot details'),
     _BatchColumnSpec('healthNotes', '', false, 'Allergies / medical notes for clinic'),
     _BatchColumnSpec('emergencyContactName', '', false, 'Emergency contact full name'),
     _BatchColumnSpec('emergencyContactPhone', '', false, 'Emergency contact phone'),
@@ -181,7 +150,7 @@ class StudentBatchService {
     _BatchColumnSpec('fatherMiddleName', '', false, 'Father middle name'),
     _BatchColumnSpec('fatherLastName', 'Juma', false, 'Father surname'),
     _BatchColumnSpec('fatherOccupation', '', false, 'Father occupation'),
-    _BatchColumnSpec('fatherLivingStatus', 'ALIVE', false, 'ALIVE or DECEASED'),
+    _BatchColumnSpec('fatherLivingStatus', 'ALIVE', false, 'Dropdown: ALIVE or DECEASED'),
     _BatchColumnSpec('fatherPhone', '+255712345678', false, 'At least one parent/guardian phone required'),
     _BatchColumnSpec('fatherEmail', 'hassan.family@example.tz', false, 'Parent email (auto-creates & links Parent Portal account)'),
     _BatchColumnSpec('fatherNida', '', false, 'Optional father NIDA'),
@@ -189,7 +158,7 @@ class StudentBatchService {
     _BatchColumnSpec('motherMiddleName', '', false, 'Mother middle name'),
     _BatchColumnSpec('motherLastName', 'Juma', false, 'Mother surname'),
     _BatchColumnSpec('motherOccupation', '', false, 'Mother occupation'),
-    _BatchColumnSpec('motherLivingStatus', 'ALIVE', false, 'ALIVE or DECEASED'),
+    _BatchColumnSpec('motherLivingStatus', 'ALIVE', false, 'Dropdown: ALIVE or DECEASED'),
     _BatchColumnSpec('motherPhone', '+255712345679', false, 'Mother phone'),
     _BatchColumnSpec('motherEmail', '', false, 'Mother email (creates Parent Portal account if primary)'),
     _BatchColumnSpec('motherNida', '', false, 'Optional mother NIDA'),
@@ -200,15 +169,16 @@ class StudentBatchService {
     _BatchColumnSpec('guardianEmail', '', false, 'Guardian email'),
     _BatchColumnSpec('guardianNida', '', false, 'Optional guardian NIDA'),
     _BatchColumnSpec('guardianRelation', '', false, 'Guardian relationship'),
-    _BatchColumnSpec('primaryContact', 'FATHER', false, 'FATHER, MOTHER, or GUARDIAN (used for primary parent portal login)'),
-    _BatchColumnSpec('transportRequired', 'NO', false, 'YES or NO (DAY_SCHOLAR only)'),
-    _BatchColumnSpec('route', '', false, 'Bus route when transportRequired is YES'),
-    _BatchColumnSpec('pickupPoint', '', false, 'Pickup stop when transportRequired is YES'),
-    _BatchColumnSpec('vehicle', '', false, 'Assigned vehicle / plate when transportRequired is YES'),
-    _BatchColumnSpec('driver', '', false, 'Assigned driver name when transportRequired is YES'),
-    _BatchColumnSpec('dormitory', '', false, 'Hostel/dormitory name when studentType is BOARDING'),
-    _BatchColumnSpec('room', '', false, 'Room label when studentType is BOARDING'),
-    _BatchColumnSpec('bed', '', false, 'Bed label when studentType is BOARDING'),
+    _BatchColumnSpec('primaryContact', 'FATHER', false, 'Dropdown: FATHER, MOTHER, or GUARDIAN (used for primary parent portal login)'),
+    _BatchColumnSpec('transportRequired', 'NO', false, 'Dropdown: YES or NO (DAY_SCHOLAR only)'),
+    _BatchColumnSpec('vehicle', '', false, 'School bus dropdown (filters assigned driver & Chalinze routes; or pick driver first to filter bus)'),
+    _BatchColumnSpec('driver', '', false, 'Driver dropdown (auto-filters to chosen bus driver, or choose driver first to filter bus & routes)'),
+    _BatchColumnSpec('route', '', false, 'Route dropdown (filters by chosen school bus/driver; Chalinze, Pwani base routes included)'),
+    _BatchColumnSpec('pickupPoint', '', false, 'Pickup stop dropdown (filters stops along chosen route)'),
+    _BatchColumnSpec('dormitory', '', false, 'Dormitory/hostel dropdown when BOARDING (filters matron, room & bed)'),
+    _BatchColumnSpec('matron', '', false, 'Matron/Patron dropdown (filters staff assigned to chosen dormitory)'),
+    _BatchColumnSpec('room', '', false, 'Room dropdown (filters rooms in chosen dormitory)'),
+    _BatchColumnSpec('bed', '', false, 'Bed dropdown (filters beds in chosen dormitory)'),
     _BatchColumnSpec('feeLabel', 'Term I Tuition', false, 'Optional fee label (auto-matches active school Fee Structure if amount blank)'),
     _BatchColumnSpec('feeAmountTzs', '', false, 'Optional tuition/fee amount in TZS to invoice immediately on upload'),
     _BatchColumnSpec('feeTermLabel', 'Term I', false, 'Optional fee term label'),
@@ -220,7 +190,64 @@ class StudentBatchService {
       if (col.required) col.key,
   };
 
-  List<int> generateTemplateBytes() {
+  Future<List<int>> generateTemplateBytesForSchool({required String schoolId}) async {
+    final lookup = await BatchTemplateLookupContext.load(
+      schoolId: schoolId,
+      headDriver: _headDriver,
+      headBoarding: _headBoarding,
+      hr: _hr,
+      catalog: _catalog,
+      schoolConfig: _schoolConfig,
+    );
+    return generateTemplateBytes(lookupContext: lookup);
+  }
+
+  List<int> generateTemplateBytes({BatchTemplateLookupContext? lookupContext}) {
+    final context = lookupContext ??
+        BatchTemplateLookupContext(
+          classes: BatchTemplateLookupContext.defaultClasses,
+          streams: const ['A', 'B', 'C', 'D', 'E'],
+          buses: BatchTemplateLookupContext.defaultChalinzeBuses,
+          drivers: BatchTemplateLookupContext.defaultChalinzeDrivers,
+          routes: BatchTemplateLookupContext.chalinzeBaseRoutes.keys.toList(),
+          stops: [
+            for (final stops in BatchTemplateLookupContext.chalinzeBaseRoutes.values) ...stops,
+          ],
+          busToDrivers: {
+            for (final bus in BatchTemplateLookupContext.defaultChalinzeBuses)
+              bus: BatchTemplateLookupContext.defaultChalinzeDrivers,
+          },
+          busToRoutes: {
+            for (final bus in BatchTemplateLookupContext.defaultChalinzeBuses)
+              bus: BatchTemplateLookupContext.chalinzeBaseRoutes.keys.toList(),
+          },
+          driverToBuses: {
+            for (final drv in BatchTemplateLookupContext.defaultChalinzeDrivers)
+              drv: BatchTemplateLookupContext.defaultChalinzeBuses,
+          },
+          driverToRoutes: {
+            for (final drv in BatchTemplateLookupContext.defaultChalinzeDrivers)
+              drv: BatchTemplateLookupContext.chalinzeBaseRoutes.keys.toList(),
+          },
+          routeToStops: BatchTemplateLookupContext.chalinzeBaseRoutes,
+          dormitories: BatchTemplateLookupContext.defaultDormitories,
+          matrons: BatchTemplateLookupContext.defaultMatrons,
+          rooms: BatchTemplateLookupContext.defaultRooms,
+          beds: BatchTemplateLookupContext.defaultBeds,
+          dormToMatrons: {
+            for (final d in BatchTemplateLookupContext.defaultDormitories)
+              d: BatchTemplateLookupContext.defaultMatrons,
+          },
+          dormToRooms: {
+            for (final d in BatchTemplateLookupContext.defaultDormitories)
+              d: BatchTemplateLookupContext.defaultRooms,
+          },
+          dormToBeds: {
+            for (final d in BatchTemplateLookupContext.defaultDormitories)
+              d: BatchTemplateLookupContext.defaultBeds,
+          },
+        );
+
     final excel = Excel.createExcel();
     final defaultSheet = excel.getDefaultSheet() ?? excel.sheets.keys.first;
     if (defaultSheet != dataSheetName) {
@@ -266,7 +293,7 @@ class StudentBatchService {
     }
     instructions.setColumnWidth(0, 32);
     instructions.setColumnWidth(1, 12);
-    instructions.setColumnWidth(2, 72);
+    instructions.setColumnWidth(2, 76);
     for (final col in _schema) {
       instructions.appendRow([
         TextCellValue(col.key),
@@ -280,26 +307,26 @@ class StudentBatchService {
       TextCellValue('Uploaded rows are auto-enrolled across Academics, Parent Portal, Student Portal (if studentEmail filled), Boarding/Transport, and Finance invoices. Delete row 2 (Example) before upload.'),
     ]);
 
+    final optionColumns = context.buildOptionColumns();
     final optionsSheet = excel[optionsSheetName];
-    final dropdownColumns = _dropdownOptions.entries.toList();
-    optionsSheet.appendRow(dropdownColumns.map((e) => TextCellValue(e.key)).toList());
-    final maxOptionRows = dropdownColumns.fold<int>(0, (prev, e) => e.value.length > prev ? e.value.length : prev);
-    for (var r = 0; r < maxOptionRows; r++) {
-      optionsSheet.appendRow([
-        for (final entry in dropdownColumns)
-          TextCellValue(r < entry.value.length ? entry.value[r] : ''),
-      ]);
-    }
-    for (var c = 0; c < dropdownColumns.length; c++) {
-      optionsSheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0)).cellStyle = headerStyle;
-      optionsSheet.setColumnWidth(c, 24);
+    for (var c = 0; c < optionColumns.length; c++) {
+      final col = optionColumns[c];
+      final headerCell = optionsSheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0));
+      headerCell.value = TextCellValue(col.header);
+      headerCell.cellStyle = headerStyle;
+      optionsSheet.setColumnWidth(c, 26);
+      for (var r = 0; r < col.values.length; r++) {
+        optionsSheet
+            .cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: r + 1))
+            .value = TextCellValue(col.values[r]);
+      }
     }
 
     final encoded = excel.encode();
     if (encoded == null) {
       throw StateError('Failed to generate Excel template');
     }
-    return _injectStudentsSheetEnhancements(encoded);
+    return _injectStudentsSheetEnhancements(encoded, optionColumns);
   }
 
   Future<StudentBatchRegistrationResult> registerFromExcelBytes(
@@ -325,6 +352,16 @@ class StudentBatchService {
     }
 
     final schoolFeeStructures = await _listFeeStructures(schoolId);
+    final lookup = (_headDriver != null || _headBoarding != null || _hr != null || _catalog != null)
+        ? await BatchTemplateLookupContext.load(
+            schoolId: schoolId,
+            headDriver: _headDriver,
+            headBoarding: _headBoarding,
+            hr: _hr,
+            catalog: _catalog,
+            schoolConfig: _schoolConfig,
+          )
+        : null;
 
     var created = 0;
     var failed = 0;
@@ -340,6 +377,24 @@ class StudentBatchService {
       if (_isExampleRow(data) || _isEmptyRow(data)) {
         skipped++;
         continue;
+      }
+
+      if (lookup != null) {
+        _enrichLinkedSelections(data, lookup);
+      }
+
+      if (_normalizeStudentType(data['studentType'] ?? '') == 'DAY_SCHOLAR') {
+        final rawRegion = (data['region'] ?? '').trim();
+        if (rawRegion.isEmpty) {
+          data['region'] = 'Pwani';
+        } else if (rawRegion.toLowerCase() != 'pwani') {
+          failed++;
+          errors.add(StudentBatchRowError(
+            row: excelRowNumber,
+            message: 'Day students (DAY_SCHOLAR) are only eligible within Pwani region (select BOARDING for $rawRegion)',
+          ));
+          continue;
+        }
       }
 
       final missing = _requiredFields.where((field) => (data[field] ?? '').trim().isEmpty).toList();
@@ -575,10 +630,14 @@ class StudentBatchService {
       if ((data['academicUnit'] ?? '').isNotEmpty) 'academicUnit': data['academicUnit'],
       if ((data['division'] ?? '').isNotEmpty) 'division': data['division'],
       if ((data['admissionDate'] ?? '').isNotEmpty) 'admissionDate': data['admissionDate'],
-      if ((data['address'] ?? '').isNotEmpty) 'address': data['address'],
+      if ((data['address'] ?? '').isNotEmpty)
+        'address': data['address']
+      else if ((data['villageStreet'] ?? '').isNotEmpty)
+        'address': data['villageStreet'],
       if ((data['region'] ?? '').isNotEmpty) 'region': data['region'],
       if ((data['district'] ?? '').isNotEmpty) 'district': data['district'],
       if ((data['ward'] ?? '').isNotEmpty) 'ward': data['ward'],
+      if ((data['villageStreet'] ?? '').isNotEmpty) 'villageStreet': data['villageStreet'],
       'className': data['className'] ?? '',
       'streamName': data['streamName'] ?? '',
       'academicYear': data['academicYear'] ?? '',
@@ -625,12 +684,53 @@ class StudentBatchService {
         'pickupPoint': data['pickupPoint'],
         'assignedTransportPickupPoint': data['pickupPoint'],
       },
-      if (transportRequired && (data['vehicle'] ?? '').isNotEmpty) 'assignedTransportVehicle': data['vehicle'],
-      if (transportRequired && (data['driver'] ?? '').isNotEmpty) 'assignedTransportDriver': data['driver'],
-      if (studentType == 'BOARDING' && (data['dormitory'] ?? '').isNotEmpty) 'assignedDormitory': data['dormitory'],
+      if (transportRequired && !_isPlaceholder(data['vehicle']))
+        'assignedTransportVehicle': data['vehicle'],
+      if (transportRequired && !_isPlaceholder(data['driver']))
+        'assignedTransportDriver': data['driver'],
+      if (studentType == 'BOARDING' && (data['dormitory'] ?? '').isNotEmpty)
+        'assignedDormitory': data['dormitory'],
+      if (studentType == 'BOARDING' && !_isPlaceholder(data['matron']))
+        'assignedMatron': data['matron'],
       if (studentType == 'BOARDING' && (data['room'] ?? '').isNotEmpty) 'assignedRoom': data['room'],
       if (studentType == 'BOARDING' && (data['bed'] ?? '').isNotEmpty) 'assignedBed': data['bed'],
     };
+  }
+
+  static bool _isPlaceholder(String? value) {
+    final v = (value ?? '').trim();
+    return v.isEmpty ||
+        v == 'Add Bus in Transport Module' ||
+        v == 'Add Driver in Transport/HR' ||
+        v == 'Assign Matron/Patron in Boarding/HR';
+  }
+
+  static void _enrichLinkedSelections(Map<String, String> data, BatchTemplateLookupContext lookup) {
+    if (_isPlaceholder(data['vehicle'])) data['vehicle'] = '';
+    if (_isPlaceholder(data['driver'])) data['driver'] = '';
+    if (_isPlaceholder(data['matron'])) data['matron'] = '';
+
+    if (_parseYesNo(data['transportRequired'] ?? '')) {
+      lookup.resolveTransport(
+        vehicle: data['vehicle'] ?? '',
+        driver: data['driver'] ?? '',
+        route: data['route'] ?? '',
+        apply: ({vehicle, driver, route}) {
+          if ((data['vehicle'] ?? '').trim().isEmpty && vehicle != null) data['vehicle'] = vehicle;
+          if ((data['driver'] ?? '').trim().isEmpty && driver != null) data['driver'] = driver;
+          if ((data['route'] ?? '').trim().isEmpty && route != null) data['route'] = route;
+        },
+      );
+    }
+
+    if (_normalizeStudentType(data['studentType'] ?? '') == 'BOARDING' &&
+        (data['matron'] ?? '').trim().isEmpty &&
+        (data['dormitory'] ?? '').trim().isNotEmpty) {
+      final matron = lookup.resolveMatronForDormitory(data['dormitory']!);
+      if (matron != null && !_isPlaceholder(matron)) {
+        data['matron'] = matron;
+      }
+    }
   }
 
   static String _normalizeTransferStatus(String raw) {
@@ -659,32 +759,125 @@ class StudentBatchService {
     return chars.reversed.join();
   }
 
-  static List<int> _injectStudentsSheetEnhancements(List<int> xlsxBytes) {
+  static String _excelSanitizeFormula(String cellRef) =>
+      'SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(SUBSTITUTE(UPPER($cellRef)," ","_"),"/","_"),"-","_"),".","_")';
+
+  static String _xmlEscapeText(String text) =>
+      text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+  static String _xmlEscapeAttr(String text) =>
+      _xmlEscapeText(text).replaceAll('"', '&quot;');
+
+  static String _colRef(String fieldKey) {
+    final idx = _schema.indexWhere((c) => c.key == fieldKey);
+    return '${_columnLetter(idx)}2';
+  }
+
+  static String? _validationFormulaForField(String key) {
+    switch (key) {
+      case 'gender':
+        return '=O_GEN';
+      case 'nationality':
+        return '=O_NAT';
+      case 'religion':
+        return '=O_REL';
+      case 'bloodGroup':
+        return '=O_BLD';
+      case 'academicUnit':
+        return '=O_UNI';
+      case 'division':
+        return '=O_DIV';
+      case 'className':
+        return '=O_CLS';
+      case 'streamName':
+        return '=O_STM';
+      case 'studentType':
+        return '=O_TYP';
+      case 'transferStatus':
+        return '=O_TRF';
+      case 'region':
+        final stType = _colRef('studentType');
+        return '=IF(UPPER(TRIM($stType))="DAY_SCHOLAR",O_REG_PW,O_REG)';
+      case 'district':
+        final reg = _colRef('region');
+        return '=IF(COUNTIF(O_REG,$reg)>0,INDIRECT("RG_"&${_excelSanitizeFormula(reg)}),O_DST)';
+      case 'ward':
+        final dist = _colRef('district');
+        return '=IF(COUNTIF(O_W_D,$dist)>0,INDIRECT("DW_"&${_excelSanitizeFormula(dist)}),O_WRD)';
+      case 'villageStreet':
+        final ward = _colRef('ward');
+        return '=IF(COUNTIF(O_S_W,$ward)>0,INDIRECT("WS_"&${_excelSanitizeFormula(ward)}),O_STR)';
+      case 'fatherLivingStatus':
+        return '=O_FLV';
+      case 'motherLivingStatus':
+        return '=O_MLV';
+      case 'primaryContact':
+        return '=O_PRM';
+      case 'transportRequired':
+        return '=O_YN';
+      case 'vehicle':
+        final drv = _colRef('driver');
+        return '=IF(COUNTIF(O_D,$drv)>0,INDIRECT("DB_"&${_excelSanitizeFormula(drv)}),O_B)';
+      case 'driver':
+        final bus = _colRef('vehicle');
+        return '=IF(COUNTIF(O_B,$bus)>0,INDIRECT("BD_"&${_excelSanitizeFormula(bus)}),O_D)';
+      case 'route':
+        final bus = _colRef('vehicle');
+        final drv = _colRef('driver');
+        return '=IF(COUNTIF(O_B,$bus),INDIRECT("BR_"&${_excelSanitizeFormula(bus)}),IF(COUNTIF(O_D,$drv),INDIRECT("DR_"&${_excelSanitizeFormula(drv)}),O_R))';
+      case 'pickupPoint':
+        final rte = _colRef('route');
+        return '=IF(COUNTIF(O_R,$rte)>0,INDIRECT("RS_"&${_excelSanitizeFormula(rte)}),O_S)';
+      case 'dormitory':
+        return '=O_DRM';
+      case 'matron':
+        final dorm = _colRef('dormitory');
+        return '=IF(COUNTIF(O_DRM,$dorm)>0,INDIRECT("HM_"&${_excelSanitizeFormula(dorm)}),O_MAT)';
+      case 'room':
+        final dorm = _colRef('dormitory');
+        return '=IF(COUNTIF(O_DRM,$dorm)>0,INDIRECT("HR_"&${_excelSanitizeFormula(dorm)}),O_HRM)';
+      case 'bed':
+        final dorm = _colRef('dormitory');
+        return '=IF(COUNTIF(O_DRM,$dorm)>0,INDIRECT("HB_"&${_excelSanitizeFormula(dorm)}),O_HBD)';
+      default:
+        return null;
+    }
+  }
+
+  static List<int> _injectStudentsSheetEnhancements(
+    List<int> xlsxBytes,
+    List<TemplateOptionColumn> optionColumns,
+  ) {
     final archive = ZipDecoder().decodeBytes(xlsxBytes);
     final updated = Archive();
 
-    final optionColByKey = <String, int>{};
-    var optIndex = 0;
-    for (final key in _dropdownOptions.keys) {
-      optionColByKey[key] = optIndex++;
+    final definedNamesXml = StringBuffer();
+    for (var colIdx = 0; colIdx < optionColumns.length; colIdx++) {
+      final col = optionColumns[colIdx];
+      final defName = col.definedName;
+      if (defName == null || defName.isEmpty || col.values.isEmpty) continue;
+      final optCol = _columnLetter(colIdx);
+      final endRow = col.values.length + 1;
+      definedNamesXml.write(
+        '<definedName name="${_xmlEscapeAttr(defName)}">'
+        '$optionsSheetName!\$$optCol\$2:\$$optCol\$$endRow'
+        '</definedName>',
+      );
     }
 
     final validations = StringBuffer();
     var validationCount = 0;
     for (var colIdx = 0; colIdx < _schema.length; colIdx++) {
       final key = _schema[colIdx].key;
-      final options = _dropdownOptions[key];
-      final optColIdx = optionColByKey[key];
-      if (options == null || options.isEmpty || optColIdx == null) continue;
+      final formula = _validationFormulaForField(key);
+      if (formula == null) continue;
 
       final studentCol = _columnLetter(colIdx);
-      final optCol = _columnLetter(optColIdx);
-      final endOptRow = options.length + 1;
       validations.write(
         '<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" errorStyle="warning" '
-        'promptTitle="Choose $key" prompt="Select a value from the dropdown list." '
+        'promptTitle="Choose ${_xmlEscapeAttr(key)}" prompt="Select an option from the dropdown list." '
         'sqref="${studentCol}2:${studentCol}$_templateValidationLastRow">'
-        '<formula1>$optionsSheetName!\$$optCol\$2:\$$optCol\$$endOptRow</formula1>'
+        '<formula1>${_xmlEscapeText(formula)}</formula1>'
         '</dataValidation>',
       );
       validationCount++;
@@ -705,6 +898,18 @@ class StudentBatchService {
             '</sheetData>',
             '</sheetData><dataValidations count="$validationCount">$validations</dataValidations>',
           );
+        }
+        final outBytes = utf8.encode(xml);
+        updated.addFile(ArchiveFile(file.name, outBytes.length, outBytes));
+      } else if (file.name == 'xl/workbook.xml' && definedNamesXml.isNotEmpty) {
+        var xml = utf8.decode(file.content as List<int>);
+        final block = '<definedNames>$definedNamesXml</definedNames>';
+        if (xml.contains('<definedNames/>')) {
+          xml = xml.replaceFirst('<definedNames/>', block);
+        } else if (xml.contains('</definedNames>')) {
+          xml = xml.replaceFirst('</definedNames>', '$definedNamesXml</definedNames>');
+        } else {
+          xml = xml.replaceFirst('</sheets>', '</sheets>$block');
         }
         final outBytes = utf8.encode(xml);
         updated.addFile(ArchiveFile(file.name, outBytes.length, outBytes));

@@ -839,6 +839,13 @@ class SchoolErpServer {
     _parentProvisioningService.bindMessageDelivery(_messageDelivery);
     _studentBatchService.bindUserProvisioning(_schoolUserProvisioning, users: _userRepository);
     _studentBatchService.bindFeeBilling(_feeBillingService);
+    _studentBatchService.bindTemplateDataSources(
+      headDriver: _headDriverService,
+      headBoarding: _headBoardingService,
+      hr: _hrService,
+      catalog: _modulesService.catalog,
+      schoolConfig: _schoolConfigRepository,
+    );
     _schoolAdminProvisioning.bindMessageDelivery(_messageDelivery);
     _schoolUserProvisioning.bindMessageDelivery(_messageDelivery);
     _automationService.bindMessageDelivery(_messageDelivery);
@@ -1421,7 +1428,9 @@ class SchoolErpServer {
             return;
           }
           try {
-            final bytes = _studentBatchService.generateTemplateBytes();
+            final bytes = await _studentBatchService.generateTemplateBytesForSchool(
+              schoolId: tenant.activeSchoolId,
+            );
             _writeBytes(
               request.response,
               HttpStatus.ok,

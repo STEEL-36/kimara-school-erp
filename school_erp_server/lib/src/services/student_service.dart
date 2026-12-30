@@ -165,6 +165,7 @@ class StudentService {
         'assignedDormitory': (base.assignedDormitory ?? '').trim().isNotEmpty
             ? base.assignedDormitory
             : 'General Boarding',
+        if ((base.assignedMatron ?? '').trim().isNotEmpty) 'assignedMatron': base.assignedMatron,
         'assignedRoom': (base.assignedRoom ?? '').trim().isNotEmpty ? base.assignedRoom : 'TBD',
         'assignedBed': (base.assignedBed ?? '').trim().isNotEmpty ? base.assignedBed : 'TBD',
         'boardingApprovedBy': approvedBy,

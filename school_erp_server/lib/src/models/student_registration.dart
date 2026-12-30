@@ -24,6 +24,7 @@ class StudentRegistration {
     this.region,
     this.district,
     this.ward,
+    this.villageStreet,
     this.passportPhotoFileName,
     this.birthCertificateFileName,
     this.admissionDate,
@@ -85,6 +86,7 @@ class StudentRegistration {
     this.transportApprovedAt,
     this.boardingApprovalStatus = 'NOT_APPLICABLE',
     this.assignedDormitory,
+    this.assignedMatron,
     this.assignedRoom,
     this.assignedBed,
     this.boardingApprovedBy,
@@ -116,6 +118,7 @@ class StudentRegistration {
   final String? region;
   final String? district;
   final String? ward;
+  final String? villageStreet;
   final String? passportPhotoFileName;
   final String? birthCertificateFileName;
   final String? admissionDate;
@@ -177,6 +180,7 @@ class StudentRegistration {
   final String? transportApprovedAt;
   final String boardingApprovalStatus;
   final String? assignedDormitory;
+  final String? assignedMatron;
   final String? assignedRoom;
   final String? assignedBed;
   final String? boardingApprovedBy;
@@ -232,6 +236,7 @@ class StudentRegistration {
         'region': region,
         'district': district,
         'ward': ward,
+        'villageStreet': villageStreet,
         'passportPhotoFileName': passportPhotoFileName,
         'birthCertificateFileName': birthCertificateFileName,
         'admissionDate': admissionDate,
@@ -293,6 +298,7 @@ class StudentRegistration {
         'transportApprovedAt': transportApprovedAt,
         'boardingApprovalStatus': boardingApprovalStatus,
         'assignedDormitory': assignedDormitory,
+        'assignedMatron': assignedMatron,
         'assignedRoom': assignedRoom,
         'assignedBed': assignedBed,
         'boardingApprovedBy': boardingApprovedBy,
@@ -328,6 +334,7 @@ class StudentRegistration {
       region: json['region'] as String?,
       district: json['district'] as String?,
       ward: json['ward'] as String?,
+      villageStreet: json['villageStreet'] as String?,
       passportPhotoFileName: json['passportPhotoFileName'] as String?,
       birthCertificateFileName: json['birthCertificateFileName'] as String?,
       admissionDate: json['admissionDate'] as String?,
@@ -389,6 +396,7 @@ class StudentRegistration {
       transportApprovedAt: json['transportApprovedAt'] as String?,
       boardingApprovalStatus: json['boardingApprovalStatus'] as String? ?? 'NOT_APPLICABLE',
       assignedDormitory: json['assignedDormitory'] as String?,
+      assignedMatron: json['assignedMatron'] as String?,
       assignedRoom: json['assignedRoom'] as String?,
       assignedBed: json['assignedBed'] as String?,
       boardingApprovedBy: json['boardingApprovedBy'] as String?,

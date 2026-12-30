@@ -4,6 +4,7 @@ import 'package:archive/archive.dart';
 import 'package:excel/excel.dart';
 import 'package:school_erp_server/src/repositories/fee_adjustments_repository.dart';
 import 'package:school_erp_server/src/repositories/finance_repository.dart';
+import 'package:school_erp_server/src/repositories/in_memory_catalog_repository.dart';
 import 'package:school_erp_server/src/repositories/student_repository.dart';
 import 'package:school_erp_server/src/repositories/user_repository.dart';
 import 'package:school_erp_server/src/repositories/user_school_membership_repository.dart';
@@ -43,14 +44,40 @@ void main() {
         studentType: 'DAY_SCHOLAR',
       );
 
+      final catalog = InMemoryCatalogRepository();
+      await catalog.create('vehicles', {
+        'schoolId': 'sch-real',
+        'plateNumber': 'T 777 CHZ',
+        'assignedDriverName': 'Juma Mwinyi',
+        'assignedRoute': 'Chalinze Town - Bwilingu - Mboga',
+      });
+      await catalog.create('routes', {
+        'schoolId': 'sch-real',
+        'name': 'Chalinze Town - Bwilingu - Mboga',
+        'pickupLocations': ['Chalinze Junction', 'Bwilingu Mjini', 'Mboga'],
+        'vehiclePlate': 'T 777 CHZ',
+        'driverName': 'Juma Mwinyi',
+      });
+      await catalog.create('dormitories', {
+        'schoolId': 'sch-real',
+        'name': 'Pwani Girls Hostel',
+        'matron': 'Amina Salim',
+      });
+      await catalog.create('hostel-rooms', {
+        'schoolId': 'sch-real',
+        'dormitory': 'Pwani Girls Hostel',
+        'roomNumber': 'PG-101',
+      });
+
       final batchService = StudentBatchService(
         studentService,
         userProvisioning: userProvisioning,
         users: userRepo,
         feeBilling: feeBilling,
+        catalog: catalog,
       );
 
-      final templateBytes = batchService.generateTemplateBytes();
+      final templateBytes = await batchService.generateTemplateBytesForSchool(schoolId: 'sch-real');
       final excel = Excel.decodeBytes(templateBytes);
       expect(
         excel.tables.keys.toList(),
@@ -62,15 +89,37 @@ void main() {
       final sheet1Xml = utf8.decode(
         archive.firstWhere((f) => f.name == 'xl/worksheets/sheet1.xml').content as List<int>,
       );
-      expect(sheet1Xml, contains('<dataValidations count="14">'));
-      expect(sheet1Xml, contains('sqref="E2:E500"'));
-      expect(sheet1Xml, contains('Options!\$A\$2:\$A\$3'));
+      final workbookXml = utf8.decode(
+        archive.firstWhere((f) => f.name == 'xl/workbook.xml').content as List<int>,
+      );
+      expect(sheet1Xml, contains('<dataValidations count="26">'));
+      expect(sheet1Xml, contains('=O_NAT'));
+      expect(sheet1Xml, contains('O_REG_PW,O_REG'));
+      expect(sheet1Xml, contains('INDIRECT("RG_"&amp;'));
+      expect(sheet1Xml, contains('INDIRECT("DW_"&amp;'));
+      expect(sheet1Xml, contains('INDIRECT("WS_"&amp;'));
+      expect(sheet1Xml, contains('INDIRECT("BD_"&amp;'));
+      expect(sheet1Xml, contains('INDIRECT("DB_"&amp;'));
+      expect(sheet1Xml, contains('INDIRECT("BR_"&amp;'));
+      expect(sheet1Xml, contains('INDIRECT("HM_"&amp;'));
       expect(sheet1Xml, contains('pane ySplit="1"'));
+      expect(workbookXml, contains('name="O_REG_PW"'));
+      expect(workbookXml, contains('name="RG_PWANI"'));
+      expect(workbookXml, contains('name="RG_ARUSHA"'));
+      expect(workbookXml, contains('name="DW_CHALINZE"'));
+      expect(workbookXml, contains('name="DW_DODOMA_URBAN"'));
+      expect(workbookXml, contains('name="DW_MJINI"'));
+      expect(workbookXml, contains('name="WS_BWILINGU"'));
+      expect(workbookXml, contains('name="BD_T_777_CHZ"'));
+      expect(workbookXml, contains('name="HM_PWANI_GIRLS_HOSTEL"'));
 
       final sheet = excel[StudentBatchService.dataSheetName];
       final headers = sheet.rows.first.map((c) => c?.value.toString() ?? '').toList();
 
-      expect(headers, containsAll(['studentEmail', 'fatherEmail', 'dormitory', 'room', 'bed', 'feeAmountTzs']));
+      expect(
+        headers,
+        containsAll(['nationality', 'villageStreet', 'dormitory', 'matron', 'room', 'bed', 'vehicle', 'driver', 'feeAmountTzs']),
+      );
 
       List<CellValue> buildRow(Map<String, String> values) => [
             for (final h in headers) TextCellValue(values[h] ?? ''),
@@ -91,8 +140,11 @@ void main() {
         'fatherLastName': 'Hassan',
         'fatherPhone': '+255712111222',
         'fatherEmail': 'omary.family@parent.tz',
-        'dormitory': 'Kilimanjaro Hostel',
-        'room': 'K-102',
+        'dormitory': 'Pwani Girls Hostel',
+        'region': 'Arusha',
+        'district': 'Arusha City',
+        'ward': 'Kaloleni',
+        'room': 'PG-101',
         'bed': 'Bed 4',
         'feeLabel': 'Boarding Tuition',
         'feeAmountTzs': '2400000',
@@ -111,14 +163,54 @@ void main() {
         'academicYear': '2026',
         'studentType': 'DAY_SCHOLAR',
         'transferStatus': 'NO',
+        'region': 'Pwani',
+        'district': 'Chalinze',
+        'ward': 'Bwilingu',
+        'villageStreet': 'Chalinze Junction',
         'motherFirstName': 'Zainab',
         'motherLastName': 'Juma',
         'motherPhone': '+255713222333',
         'motherEmail': 'zainab.juma@parent.tz',
         'primaryContact': 'MOTHER',
         'transportRequired': 'YES',
-        'route': 'Mwenge Route',
-        'pickupPoint': 'Bamaga',
+        'vehicle': 'T 777 CHZ',
+        'pickupPoint': 'Bwilingu Mjini',
+      }));
+
+      // Row C: Day scholar choosing driver only -> auto-resolves bus & Chalinze route.
+      sheet.appendRow(buildRow({
+        'firstName': 'Neema',
+        'lastName': 'Mussa',
+        'gender': 'FEMALE',
+        'dateOfBirth': '2017-05-10',
+        'className': 'Standard III',
+        'streamName': 'B',
+        'academicYear': '2026',
+        'studentType': 'DAY_SCHOLAR',
+        'fatherFirstName': 'Mussa',
+        'fatherLastName': 'Hamisi',
+        'fatherPhone': '+255714444555',
+        'fatherEmail': 'mussa.hamisi@parent.tz',
+        'transportRequired': 'YES',
+        'driver': 'Juma Mwinyi',
+        'pickupPoint': 'Mboga',
+      }));
+
+      // Row D: Day scholar outside Pwani should fail validation cleanly.
+      sheet.appendRow(buildRow({
+        'firstName': 'Juma',
+        'lastName': 'Ngalo',
+        'gender': 'MALE',
+        'dateOfBirth': '2016-01-15',
+        'className': 'Standard IV',
+        'streamName': 'A',
+        'academicYear': '2026',
+        'studentType': 'DAY_SCHOLAR',
+        'region': 'Arusha',
+        'district': 'Arusha City',
+        'fatherFirstName': 'Rashid',
+        'fatherLastName': 'Ngalo',
+        'fatherPhone': '+255715555666',
       }));
 
       final res = await batchService.registerFromExcelBytes(
@@ -127,8 +219,9 @@ void main() {
         approvedBy: 'adm-001',
       );
 
-      expect(res.created, 2);
-      expect(res.failed, 0);
+      expect(res.created, 3);
+      expect(res.failed, 1);
+      expect(res.errors.single.message, contains('Pwani'));
       expect(res.skipped, 1); // example row skipped
 
       final itemA = res.items[0];
@@ -150,13 +243,29 @@ void main() {
       expect(savedA!.schoolId, 'sch-real');
       expect(savedA.academicUnit, 'SECONDARY');
       expect(savedA.division, 'SECONDARY');
-      expect(savedA.assignedDormitory, 'Kilimanjaro Hostel');
+      expect(savedA.region, 'Arusha');
+      expect(savedA.district, 'Arusha City');
+      expect(savedA.ward, 'Kaloleni');
+      expect(savedA.assignedDormitory, 'Pwani Girls Hostel');
+      expect(savedA.assignedMatron, 'Amina Salim');
+      expect(savedA.assignedRoom, 'PG-101');
       expect(savedA.assignedBed, 'Bed 4');
 
       final savedB = await studentService.getStudent(itemB['id'] as String);
       expect(savedB!.academicUnit, 'LOWER');
       expect(savedB.division, 'PRIMARY');
-      expect(savedB.assignedTransportRoute, 'Mwenge Route');
+      expect(savedB.region, 'Pwani');
+      expect(savedB.district, 'Chalinze');
+      expect(savedB.ward, 'Bwilingu');
+      expect(savedB.villageStreet, 'Chalinze Junction');
+      expect(savedB.assignedTransportVehicle, 'T 777 CHZ');
+      expect(savedB.assignedTransportDriver, 'Juma Mwinyi');
+      expect(savedB.assignedTransportRoute, 'Chalinze Town - Bwilingu - Mboga');
+
+      final savedC = await studentService.getStudent(res.items[2]['id'] as String);
+      expect(savedC!.assignedTransportVehicle, 'T 777 CHZ');
+      expect(savedC.assignedTransportDriver, 'Juma Mwinyi');
+      expect(savedC.assignedTransportRoute, 'Chalinze Town - Bwilingu - Mboga');
 
       final parentUser = await userRepo.findByEmail('omary.family@parent.tz');
       expect(parentUser, isNotNull);
