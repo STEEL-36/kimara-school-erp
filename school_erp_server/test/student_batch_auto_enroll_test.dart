@@ -49,6 +49,8 @@ void main() {
 
       final templateBytes = batchService.generateTemplateBytes();
       final excel = Excel.decodeBytes(templateBytes);
+      expect(excel.tables.keys.toList(), equals([StudentBatchService.dataSheetName, 'Instructions']));
+      expect(excel.getDefaultSheet(), equals(StudentBatchService.dataSheetName));
       final sheet = excel[StudentBatchService.dataSheetName];
       final headers = sheet.rows.first.map((c) => c?.value.toString() ?? '').toList();
 

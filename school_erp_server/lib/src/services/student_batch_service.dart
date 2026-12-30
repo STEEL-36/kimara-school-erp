@@ -152,13 +152,51 @@ class StudentBatchService {
 
   List<int> generateTemplateBytes() {
     final excel = Excel.createExcel();
-    excel.delete('Sheet1');
+    final defaultSheet = excel.getDefaultSheet() ?? excel.sheets.keys.first;
+    if (defaultSheet != dataSheetName) {
+      excel.rename(defaultSheet, dataSheetName);
+    }
+    excel.setDefaultSheet(dataSheetName);
+
     final sheet = excel[dataSheetName];
+    final headerStyle = CellStyle(
+      bold: true,
+      fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
+      backgroundColorHex: ExcelColor.fromHexString('#1E3A8A'),
+      verticalAlign: VerticalAlign.Center,
+    );
+    final requiredHeaderStyle = CellStyle(
+      bold: true,
+      fontColorHex: ExcelColor.fromHexString('#FFFFFF'),
+      backgroundColorHex: ExcelColor.fromHexString('#0F766E'),
+      verticalAlign: VerticalAlign.Center,
+    );
+    final sampleStyle = CellStyle(
+      italic: true,
+      fontColorHex: ExcelColor.fromHexString('#475569'),
+      backgroundColorHex: ExcelColor.fromHexString('#F1F5F9'),
+    );
+
     sheet.appendRow(_schema.map((c) => TextCellValue(c.key)).toList());
     sheet.appendRow(_schema.map((c) => TextCellValue(c.sample)).toList());
 
+    for (var i = 0; i < _schema.length; i++) {
+      final col = _schema[i];
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 0)).cellStyle =
+          col.required ? requiredHeaderStyle : headerStyle;
+      sheet.cell(CellIndex.indexByColumnRow(columnIndex: i, rowIndex: 1)).cellStyle = sampleStyle;
+      sheet.setColumnWidth(i, (col.key.length + 6).clamp(16, 36).toDouble());
+    }
+    sheet.setRowHeight(0, 26);
+
     final instructions = excel['Instructions'];
     instructions.appendRow([TextCellValue('Column'), TextCellValue('Required'), TextCellValue('Notes')]);
+    for (var c = 0; c < 3; c++) {
+      instructions.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0)).cellStyle = headerStyle;
+    }
+    instructions.setColumnWidth(0, 32);
+    instructions.setColumnWidth(1, 12);
+    instructions.setColumnWidth(2, 72);
     for (final col in _schema) {
       instructions.appendRow([
         TextCellValue(col.key),
