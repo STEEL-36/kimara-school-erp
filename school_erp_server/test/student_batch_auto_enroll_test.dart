@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:archive/archive.dart';
 import 'package:excel/excel.dart';
 import 'package:school_erp_server/src/repositories/fee_adjustments_repository.dart';
 import 'package:school_erp_server/src/repositories/finance_repository.dart';
@@ -49,8 +52,21 @@ void main() {
 
       final templateBytes = batchService.generateTemplateBytes();
       final excel = Excel.decodeBytes(templateBytes);
-      expect(excel.tables.keys.toList(), equals([StudentBatchService.dataSheetName, 'Instructions']));
+      expect(
+        excel.tables.keys.toList(),
+        equals([StudentBatchService.dataSheetName, 'Instructions', StudentBatchService.optionsSheetName]),
+      );
       expect(excel.getDefaultSheet(), equals(StudentBatchService.dataSheetName));
+
+      final archive = ZipDecoder().decodeBytes(templateBytes);
+      final sheet1Xml = utf8.decode(
+        archive.firstWhere((f) => f.name == 'xl/worksheets/sheet1.xml').content as List<int>,
+      );
+      expect(sheet1Xml, contains('<dataValidations count="14">'));
+      expect(sheet1Xml, contains('sqref="E2:E500"'));
+      expect(sheet1Xml, contains('Options!\$A\$2:\$A\$3'));
+      expect(sheet1Xml, contains('pane ySplit="1"'));
+
       final sheet = excel[StudentBatchService.dataSheetName];
       final headers = sheet.rows.first.map((c) => c?.value.toString() ?? '').toList();
 
@@ -94,6 +110,7 @@ void main() {
         'streamName': 'A',
         'academicYear': '2026',
         'studentType': 'DAY_SCHOLAR',
+        'transferStatus': 'NO',
         'motherFirstName': 'Zainab',
         'motherLastName': 'Juma',
         'motherPhone': '+255713222333',

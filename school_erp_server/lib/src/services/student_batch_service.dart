@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:archive/archive.dart';
 import 'package:excel/excel.dart';
 import 'package:school_erp_server/src/repositories/user_repository.dart';
 import 'package:school_erp_server/src/services/fee_billing_service.dart';
@@ -74,6 +75,75 @@ class StudentBatchService {
 
   static const templateFileName = 'student_batch_registration_template.xlsx';
   static const dataSheetName = 'Students';
+  static const optionsSheetName = 'Options';
+  static const int _templateValidationLastRow = 500;
+
+  static const Map<String, List<String>> _dropdownOptions = {
+    'gender': ['MALE', 'FEMALE'],
+    'religion': ['Christianity', 'Islam', 'Hinduism', 'Traditional', 'Other'],
+    'bloodGroup': ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-', 'UNKNOWN'],
+    'academicUnit': ['LOWER', 'SECONDARY'],
+    'division': ['PRE_PRIMARY', 'PRIMARY', 'SECONDARY', 'A_LEVEL'],
+    'className': [
+      'Baby Class',
+      'Middle Class',
+      'Pre-Unit',
+      'Pre-Primary',
+      'Standard I',
+      'Standard II',
+      'Standard III',
+      'Standard IV',
+      'Standard V',
+      'Standard VI',
+      'Standard VII',
+      'Form 1',
+      'Form 2',
+      'Form 3',
+      'Form 4',
+      'Form 5',
+      'Form 6',
+    ],
+    'streamName': ['A', 'B', 'C', 'D', 'E'],
+    'studentType': ['DAY_SCHOLAR', 'BOARDING'],
+    'transferStatus': ['NO', 'YES', 'NOT_APPLICABLE', 'PENDING', 'APPROVED'],
+    'region': [
+      'Arusha',
+      'Dar es Salaam',
+      'Dodoma',
+      'Geita',
+      'Iringa',
+      'Kagera',
+      'Katavi',
+      'Kigoma',
+      'Kilimanjaro',
+      'Lindi',
+      'Manyara',
+      'Mara',
+      'Mbeya',
+      'Morogoro',
+      'Mtwara',
+      'Mwanza',
+      'Njombe',
+      'Pemba North',
+      'Pemba South',
+      'Pwani',
+      'Rukwa',
+      'Ruvuma',
+      'Shinyanga',
+      'Simiyu',
+      'Singida',
+      'Songwe',
+      'Tabora',
+      'Tanga',
+      'Zanzibar North',
+      'Zanzibar South',
+      'Zanzibar Urban/West',
+    ],
+    'fatherLivingStatus': ['ALIVE', 'DECEASED'],
+    'motherLivingStatus': ['ALIVE', 'DECEASED'],
+    'primaryContact': ['FATHER', 'MOTHER', 'GUARDIAN'],
+    'transportRequired': ['NO', 'YES'],
+  };
 
   static const List<_BatchColumnSpec> _schema = [
     _BatchColumnSpec('admissionNo', '', false, 'Leave blank to auto-generate (ADM-YYYYMMDD-row-seq)'),
@@ -210,11 +280,26 @@ class StudentBatchService {
       TextCellValue('Uploaded rows are auto-enrolled across Academics, Parent Portal, Student Portal (if studentEmail filled), Boarding/Transport, and Finance invoices. Delete row 2 (Example) before upload.'),
     ]);
 
+    final optionsSheet = excel[optionsSheetName];
+    final dropdownColumns = _dropdownOptions.entries.toList();
+    optionsSheet.appendRow(dropdownColumns.map((e) => TextCellValue(e.key)).toList());
+    final maxOptionRows = dropdownColumns.fold<int>(0, (prev, e) => e.value.length > prev ? e.value.length : prev);
+    for (var r = 0; r < maxOptionRows; r++) {
+      optionsSheet.appendRow([
+        for (final entry in dropdownColumns)
+          TextCellValue(r < entry.value.length ? entry.value[r] : ''),
+      ]);
+    }
+    for (var c = 0; c < dropdownColumns.length; c++) {
+      optionsSheet.cell(CellIndex.indexByColumnRow(columnIndex: c, rowIndex: 0)).cellStyle = headerStyle;
+      optionsSheet.setColumnWidth(c, 24);
+    }
+
     final encoded = excel.encode();
     if (encoded == null) {
       throw StateError('Failed to generate Excel template');
     }
-    return encoded;
+    return _injectStudentsSheetEnhancements(encoded);
   }
 
   Future<StudentBatchRegistrationResult> registerFromExcelBytes(
@@ -498,7 +583,7 @@ class StudentBatchService {
       'streamName': data['streamName'] ?? '',
       'academicYear': data['academicYear'] ?? '',
       'studentType': studentType,
-      'transferStatus': (data['transferStatus'] ?? '').isNotEmpty ? data['transferStatus'] : 'NOT_APPLICABLE',
+      'transferStatus': _normalizeTransferStatus(data['transferStatus'] ?? ''),
       if ((data['previousSchool'] ?? '').isNotEmpty) 'previousSchool': data['previousSchool'],
       if ((data['previousSchoolHeadmasterPhone'] ?? '').isNotEmpty)
         'previousSchoolHeadmasterPhone': data['previousSchoolHeadmasterPhone'],
@@ -546,6 +631,89 @@ class StudentBatchService {
       if (studentType == 'BOARDING' && (data['room'] ?? '').isNotEmpty) 'assignedRoom': data['room'],
       if (studentType == 'BOARDING' && (data['bed'] ?? '').isNotEmpty) 'assignedBed': data['bed'],
     };
+  }
+
+  static String _normalizeTransferStatus(String raw) {
+    final normalized = raw.trim().toUpperCase();
+    if (normalized.isEmpty ||
+        normalized == 'NO' ||
+        normalized == 'NONE' ||
+        normalized == 'N' ||
+        normalized == 'FALSE' ||
+        normalized == 'NOT_APPLICABLE') {
+      return 'NOT_APPLICABLE';
+    }
+    if (normalized == 'YES' || normalized == 'Y' || normalized == 'TRUE') {
+      return 'PENDING';
+    }
+    return normalized;
+  }
+
+  static String _columnLetter(int zeroBasedIndex) {
+    var index = zeroBasedIndex;
+    final chars = <String>[];
+    while (index >= 0) {
+      chars.add(String.fromCharCode(65 + (index % 26)));
+      index = (index ~/ 26) - 1;
+    }
+    return chars.reversed.join();
+  }
+
+  static List<int> _injectStudentsSheetEnhancements(List<int> xlsxBytes) {
+    final archive = ZipDecoder().decodeBytes(xlsxBytes);
+    final updated = Archive();
+
+    final optionColByKey = <String, int>{};
+    var optIndex = 0;
+    for (final key in _dropdownOptions.keys) {
+      optionColByKey[key] = optIndex++;
+    }
+
+    final validations = StringBuffer();
+    var validationCount = 0;
+    for (var colIdx = 0; colIdx < _schema.length; colIdx++) {
+      final key = _schema[colIdx].key;
+      final options = _dropdownOptions[key];
+      final optColIdx = optionColByKey[key];
+      if (options == null || options.isEmpty || optColIdx == null) continue;
+
+      final studentCol = _columnLetter(colIdx);
+      final optCol = _columnLetter(optColIdx);
+      final endOptRow = options.length + 1;
+      validations.write(
+        '<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="1" errorStyle="warning" '
+        'promptTitle="Choose $key" prompt="Select a value from the dropdown list." '
+        'sqref="${studentCol}2:${studentCol}$_templateValidationLastRow">'
+        '<formula1>$optionsSheetName!\$$optCol\$2:\$$optCol\$$endOptRow</formula1>'
+        '</dataValidation>',
+      );
+      validationCount++;
+    }
+
+    for (final file in archive) {
+      if (file.name == 'xl/worksheets/sheet1.xml') {
+        var xml = utf8.decode(file.content as List<int>);
+        xml = xml.replaceFirst(
+          RegExp(r'<sheetViews>.*?</sheetViews>'),
+          '<sheetViews><sheetView tabSelected="1" workbookViewId="0">'
+          '<pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/>'
+          '<selection pane="bottomLeft" activeCell="A2" sqref="A2"/>'
+          '</sheetView></sheetViews>',
+        );
+        if (validationCount > 0) {
+          xml = xml.replaceFirst(
+            '</sheetData>',
+            '</sheetData><dataValidations count="$validationCount">$validations</dataValidations>',
+          );
+        }
+        final outBytes = utf8.encode(xml);
+        updated.addFile(ArchiveFile(file.name, outBytes.length, outBytes));
+      } else {
+        updated.addFile(file);
+      }
+    }
+
+    return ZipEncoder().encode(updated) ?? xlsxBytes;
   }
 
   static String _resolvePrimaryContact(Map<String, String> data) {
