@@ -120,18 +120,18 @@ void main() {
         headers,
         containsAll(['nationality', 'villageStreet', 'dormitory', 'matron', 'room', 'bed', 'vehicle', 'driver', 'feeAmountTzs']),
       );
+      expect(headers, isNot(anyElement(isIn(['nidaNumber', 'studentPhone', 'studentEmail']))));
 
       List<CellValue> buildRow(Map<String, String> values) => [
             for (final h in headers) TextCellValue(values[h] ?? ''),
           ];
 
-      // Row A: Boarding student with explicit fee, boarding bed, parent email & student email.
+      // Row A: Boarding student with explicit fee, boarding bed, and parent email.
       sheet.appendRow(buildRow({
         'firstName': 'Asha',
         'lastName': 'Omary',
         'gender': 'FEMALE',
         'dateOfBirth': '2010-04-12',
-        'studentEmail': 'asha.omary@student.tz',
         'className': 'Form 2',
         'streamName': 'B',
         'academicYear': '2026',
@@ -230,7 +230,7 @@ void main() {
       expect(itemA['boardingApprovalStatus'], 'ACCEPTED');
       expect(itemA['financeApprovalStatus'], 'ACCEPTED');
       expect(itemA['parentAccountStatus'], 'created');
-      expect(itemA['studentAccountStatus'], 'created');
+      expect(itemA['studentAccountStatus'], 'skipped_no_email');
       expect(itemA['invoicesCreated'], 1);
 
       final itemB = res.items[1];
@@ -272,10 +272,6 @@ void main() {
       expect(parentUser!.roleCodes, contains('parent'));
       final linkedChildren = await studentRepo.listStudentsForParent(parentUser.id);
       expect(linkedChildren.map((c) => c.id), contains(savedA.id));
-
-      final stuUser = await userRepo.findByEmail('asha.omary@student.tz');
-      expect(stuUser, isNotNull);
-      expect(stuUser!.roleCodes, contains('student'));
 
       final invoices = await financeRepo.listInvoices();
       expect(invoices.where((i) => i.studentId == savedA.id && i.amountDue == 2400000), isNotEmpty);

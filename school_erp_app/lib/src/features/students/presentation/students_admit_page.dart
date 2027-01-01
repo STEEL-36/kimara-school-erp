@@ -40,10 +40,7 @@ class _StudentsAdmitPageState extends ConsumerState<StudentsAdmitPage> with Sing
   final _lastName = TextEditingController();
   final _dateOfBirth = TextEditingController();
   final _nationalityOther = TextEditingController();
-  final _nidaNumber = TextEditingController();
   final _birthCertificateNo = TextEditingController();
-  final _phone = TextEditingController();
-  final _email = TextEditingController();
   final _address = TextEditingController();
   final _district = TextEditingController();
   final _ward = TextEditingController();
@@ -125,7 +122,7 @@ class _StudentsAdmitPageState extends ConsumerState<StudentsAdmitPage> with Sing
     _tabs.dispose();
     for (final c in [
       _admissionNo, _bankControlNumber, _firstName, _middleName, _lastName, _dateOfBirth, _nationalityOther,
-      _nidaNumber, _birthCertificateNo, _phone, _email, _address, _district, _ward,
+      _birthCertificateNo, _address, _district, _ward,
       _previousSchool, _previousSchoolHeadmasterPhone, _fatherFirstName, _fatherMiddleName, _fatherLastName, _fatherPhone,
       _fatherEmail, _fatherOccupation, _fatherNida, _motherFirstName, _motherMiddleName,
       _motherLastName, _motherPhone, _motherEmail, _motherOccupation, _motherNida,
@@ -258,11 +255,8 @@ class _StudentsAdmitPageState extends ConsumerState<StudentsAdmitPage> with Sing
         gender: _gender,
         dateOfBirth: _dateOfBirth.text.trim(),
         nationality: resolveNationality(_nationalityOption, _nationalityOther.text),
-        nidaNumber: _nidaOrNull(_nidaNumber.text),
         birthCertificateNo: _trimOrNull(_birthCertificateNo.text),
         bloodGroup: _bloodGroup == 'UNKNOWN' ? null : _bloodGroup,
-        phone: _trimOrNull(_phone.text),
-        email: _trimOrNull(_email.text),
         address: _trimOrNull(_address.text),
         region: _region,
         district: _trimOrNull(_district.text),
@@ -565,11 +559,6 @@ class _StudentsAdmitPageState extends ConsumerState<StudentsAdmitPage> with Sing
                 onChanged: (v) => setState(() => _bloodGroup = v ?? _bloodGroup),
               ),
               const SizedBox(height: AppSpacing.md),
-              ErpNidaField(
-                controller: _nidaNumber,
-                label: context.l10n.admitNidaOptional,
-              ),
-              const SizedBox(height: AppSpacing.md),
               TextFormField(
                 controller: _birthCertificateNo,
                 decoration: InputDecoration(labelText: context.l10n.admitBirthEntryOptional),
@@ -583,14 +572,6 @@ class _StudentsAdmitPageState extends ConsumerState<StudentsAdmitPage> with Sing
           subtitle: context.l10n.admitContactResidenceSubtitle,
           child: Column(
             children: [
-              ErpPhoneField(controller: _phone, label: context.l10n.admitStudentMobileOptional),
-              const SizedBox(height: AppSpacing.md),
-              TextFormField(
-                controller: _email,
-                decoration: InputDecoration(labelText: context.l10n.admitStudentEmailOptional),
-                keyboardType: TextInputType.emailAddress,
-              ),
-              const SizedBox(height: AppSpacing.md),
               TextFormField(
                 controller: _address,
                 decoration: InputDecoration(labelText: context.l10n.admitPhysicalAddress),

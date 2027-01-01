@@ -123,11 +123,8 @@ class StudentBatchService {
     _BatchColumnSpec('dateOfBirth', '2010-05-15', true, 'YYYY-MM-DD'),
     _BatchColumnSpec('nationality', 'Tanzanian', false, 'Choose from nationality dropdown (defaults to Tanzanian if blank)'),
     _BatchColumnSpec('religion', 'Islam', false, 'Choose from dropdown: Christianity, Islam, Hinduism, Traditional, Other'),
-    _BatchColumnSpec('nidaNumber', '', false, 'Optional student NIDA (20 digits)'),
     _BatchColumnSpec('birthCertificateNo', '', false, 'Optional birth certificate number'),
     _BatchColumnSpec('bloodGroup', '', false, 'Choose blood group from dropdown (e.g. O+, A+)'),
-    _BatchColumnSpec('studentPhone', '', false, 'Optional student phone number'),
-    _BatchColumnSpec('studentEmail', 'example.student@school.tz', false, 'Optional student login email (creates Student Portal login automatically)'),
     _BatchColumnSpec('academicUnit', '', false, 'Dropdown: LOWER or SECONDARY (auto-inferred from className if blank)'),
     _BatchColumnSpec('division', '', false, 'Dropdown: PRE_PRIMARY, PRIMARY, SECONDARY, or A_LEVEL (auto-inferred if blank)'),
     _BatchColumnSpec('className', 'Form 1', true, 'Choose class from dropdown (e.g. Pre-Primary, Standard I-VII, Form 1-6)'),
@@ -320,7 +317,7 @@ class StudentBatchService {
     instructions.appendRow([
       TextCellValue('AUTO-ENROLL'),
       TextCellValue('Info'),
-      TextCellValue('Uploaded rows are auto-enrolled across Academics, Parent Portal, Student Portal (if studentEmail filled), Boarding/Transport, and Finance invoices. Delete row 2 (Example) before upload.'),
+      TextCellValue('Uploaded rows are auto-enrolled across Academics, Parent Portal, Boarding/Transport, and Finance invoices. Delete row 2 (Example) before upload.'),
     ]);
 
     final optionColumns = context.buildOptionColumns();

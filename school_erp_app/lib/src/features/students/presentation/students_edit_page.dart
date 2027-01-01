@@ -39,7 +39,6 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
   final _middleName = TextEditingController();
   final _lastName = TextEditingController();
   final _dateOfBirth = TextEditingController();
-  final _nidaNumber = TextEditingController();
   final _nationalityOther = TextEditingController();
   final _previousSchool = TextEditingController();
   final _previousSchoolHeadmasterPhone = TextEditingController();
@@ -88,7 +87,6 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
     _middleName.dispose();
     _lastName.dispose();
     _dateOfBirth.dispose();
-    _nidaNumber.dispose();
     _nationalityOther.dispose();
     _previousSchool.dispose();
     _previousSchoolHeadmasterPhone.dispose();
@@ -124,7 +122,6 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
     _middleName.text = reg.middleName ?? '';
     _lastName.text = reg.lastName;
     _dateOfBirth.text = reg.dateOfBirth ?? '';
-    _nidaNumber.text = TanzanianNida.format(reg.nidaNumber ?? '') ?? (reg.nidaNumber ?? '');
     _previousSchool.text = reg.previousSchool ?? '';
     _previousSchoolHeadmasterPhone.text = reg.previousSchoolHeadmasterPhone ?? '';
     _academicYear.text = reg.academicYear;
@@ -238,7 +235,6 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
         gender: _gender,
         dateOfBirth: _trimOrNull(_dateOfBirth.text),
         nationality: resolveNationality(_nationalityOption, _nationalityOther.text),
-        nidaNumber: _nidaOrNull(_nidaNumber.text),
         admissionDate: _admissionDate,
         className: _className!,
         streamName: _streamName ?? AdmissionOptions.streams.first,
@@ -496,11 +492,6 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
                         selected: _nationalityOption,
                         otherController: _nationalityOther,
                         onSelectedChanged: (v) => setState(() => _nationalityOption = v ?? defaultNationality),
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      ErpNidaField(
-                        controller: _nidaNumber,
-                        label: context.l10n.admitNidaOptional,
                       ),
                       const SizedBox(height: AppSpacing.md),
                       DropdownButtonFormField<String>(
