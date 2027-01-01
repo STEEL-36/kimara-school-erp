@@ -151,26 +151,26 @@ class StudentBatchService {
     _BatchColumnSpec('fatherMiddleName', '', false, 'Father middle name'),
     _BatchColumnSpec('fatherLastName', 'Juma', false, 'Father surname'),
     _BatchColumnSpec('fatherOccupation', '', false, 'Father occupation'),
-    _BatchColumnSpec('fatherLivingStatus', 'ALIVE', false, 'Dropdown: ALIVE or DECEASED'),
-    _BatchColumnSpec('fatherPhone', '+255712345678', false, 'At least one parent/guardian phone required'),
-    _BatchColumnSpec('fatherEmail', 'hassan.family@example.tz', false, 'Parent email (auto-creates & links Parent Portal account)'),
+    _BatchColumnSpec('fatherLivingStatus', 'ALIVE', false, 'Dropdown: ALIVE or DECEASED (if DECEASED, primaryContact cannot be FATHER)'),
+    _BatchColumnSpec('fatherPhone', '+255712345678', false, 'Required if FATHER is primary living contact'),
+    _BatchColumnSpec('fatherEmail', 'hassan.family@example.tz', false, 'Parent email (auto-creates & links Parent Portal account when alive)'),
     _BatchColumnSpec('fatherNida', '', false, 'Optional father NIDA'),
     _BatchColumnSpec('motherFirstName', 'Fatuma', false, 'Mother given name'),
     _BatchColumnSpec('motherMiddleName', '', false, 'Mother middle name'),
     _BatchColumnSpec('motherLastName', 'Juma', false, 'Mother surname'),
     _BatchColumnSpec('motherOccupation', '', false, 'Mother occupation'),
-    _BatchColumnSpec('motherLivingStatus', 'ALIVE', false, 'Dropdown: ALIVE or DECEASED'),
+    _BatchColumnSpec('motherLivingStatus', 'ALIVE', false, 'Dropdown: ALIVE or DECEASED (if DECEASED, primaryContact cannot be MOTHER)'),
     _BatchColumnSpec('motherPhone', '+255712345679', false, 'Mother phone'),
-    _BatchColumnSpec('motherEmail', '', false, 'Mother email (creates Parent Portal account if primary)'),
+    _BatchColumnSpec('motherEmail', '', false, 'Mother email (creates Parent Portal account if primary and alive)'),
     _BatchColumnSpec('motherNida', '', false, 'Optional mother NIDA'),
-    _BatchColumnSpec('guardianFirstName', '', false, 'Guardian given name'),
+    _BatchColumnSpec('guardianFirstName', '', false, 'Guardian given name (required if both parents are DECEASED)'),
     _BatchColumnSpec('guardianMiddleName', '', false, 'Guardian middle name'),
     _BatchColumnSpec('guardianLastName', '', false, 'Guardian surname'),
-    _BatchColumnSpec('guardianPhone', '', false, 'Guardian phone'),
-    _BatchColumnSpec('guardianEmail', '', false, 'Guardian email'),
+    _BatchColumnSpec('guardianPhone', '', false, 'Guardian phone (required if both parents are DECEASED)'),
+    _BatchColumnSpec('guardianEmail', '', false, 'Guardian email (creates Parent Portal account for guardian)'),
     _BatchColumnSpec('guardianNida', '', false, 'Optional guardian NIDA'),
     _BatchColumnSpec('guardianRelation', '', false, 'Guardian relationship'),
-    _BatchColumnSpec('primaryContact', 'FATHER', false, 'Dropdown: FATHER, MOTHER, or GUARDIAN (used for primary parent portal login)'),
+    _BatchColumnSpec('primaryContact', 'FATHER', false, 'Dropdown: FATHER, MOTHER, or GUARDIAN (must be ALIVE or GUARDIAN; auto-picked from living contacts if blank)'),
     _BatchColumnSpec('transportRequired', 'NO', false, 'Dropdown: YES or NO (DAY_SCHOLAR only)'),
     _BatchColumnSpec('vehicle', '', false, 'School bus dropdown (filters assigned driver & Chalinze routes; or pick driver first to filter bus)'),
     _BatchColumnSpec('driver', '', false, 'Driver dropdown (auto-filters to chosen bus driver, or choose driver first to filter bus & routes)'),
@@ -451,18 +451,56 @@ class StudentBatchService {
         continue;
       }
 
-      final hasParentPhone = [
-        data['fatherPhone'],
-        data['motherPhone'],
-        data['guardianPhone'],
-      ].any((p) => (p ?? '').trim().isNotEmpty);
-      if (!hasParentPhone) {
+      final fatherLiving = _normalizeLivingStatus(data['fatherLivingStatus'] ?? '');
+      final motherLiving = _normalizeLivingStatus(data['motherLivingStatus'] ?? '');
+      data['fatherLivingStatus'] = fatherLiving;
+      data['motherLivingStatus'] = motherLiving;
+      final fatherAlive = fatherLiving == 'ALIVE';
+      final motherAlive = motherLiving == 'ALIVE';
+
+      final explicitPrimary = (data['primaryContact'] ?? '').trim().toUpperCase();
+      if (explicitPrimary == 'FATHER' && !fatherAlive) {
         failed++;
         errors.add(StudentBatchRowError(
           row: excelRowNumber,
-          message: 'At least one parent or guardian phone number is required',
+          message: 'primaryContact cannot be FATHER when fatherLivingStatus is DECEASED (choose MOTHER or GUARDIAN)',
         ));
         continue;
+      }
+      if (explicitPrimary == 'MOTHER' && !motherAlive) {
+        failed++;
+        errors.add(StudentBatchRowError(
+          row: excelRowNumber,
+          message: 'primaryContact cannot be MOTHER when motherLivingStatus is DECEASED (choose FATHER or GUARDIAN)',
+        ));
+        continue;
+      }
+
+      if (!fatherAlive && !motherAlive) {
+        final hasGuardianName = (data['guardianFirstName'] ?? '').trim().isNotEmpty ||
+            (data['guardianLastName'] ?? '').trim().isNotEmpty;
+        final hasGuardianPhone = (data['guardianPhone'] ?? '').trim().isNotEmpty;
+        if (!hasGuardianName || !hasGuardianPhone) {
+          failed++;
+          errors.add(StudentBatchRowError(
+            row: excelRowNumber,
+            message: 'Guardian name and phone number are required when both parents are DECEASED',
+          ));
+          continue;
+        }
+      } else {
+        final hasLivingPhone =
+            (fatherAlive && (data['fatherPhone'] ?? '').trim().isNotEmpty) ||
+            (motherAlive && (data['motherPhone'] ?? '').trim().isNotEmpty) ||
+            (data['guardianPhone'] ?? '').trim().isNotEmpty;
+        if (!hasLivingPhone) {
+          failed++;
+          errors.add(StudentBatchRowError(
+            row: excelRowNumber,
+            message: 'At least one living parent or guardian phone number is required',
+          ));
+          continue;
+        }
       }
 
       try {
@@ -966,15 +1004,34 @@ class StudentBatchService {
     return ZipEncoder().encode(updated) ?? xlsxBytes;
   }
 
+  static String _normalizeLivingStatus(String raw) {
+    return raw.trim().toUpperCase() == 'DECEASED' ? 'DECEASED' : 'ALIVE';
+  }
+
   static String _resolvePrimaryContact(Map<String, String> data) {
+    final fatherAlive = _normalizeLivingStatus(data['fatherLivingStatus'] ?? '') == 'ALIVE';
+    final motherAlive = _normalizeLivingStatus(data['motherLivingStatus'] ?? '') == 'ALIVE';
     final explicit = (data['primaryContact'] ?? '').trim().toUpperCase();
-    if (explicit == 'FATHER' || explicit == 'MOTHER' || explicit == 'GUARDIAN') return explicit;
-    if ((data['fatherPhone'] ?? '').trim().isNotEmpty || (data['fatherEmail'] ?? '').trim().isNotEmpty) {
+    if (explicit == 'FATHER' && fatherAlive) return 'FATHER';
+    if (explicit == 'MOTHER' && motherAlive) return 'MOTHER';
+    if (explicit == 'GUARDIAN') return 'GUARDIAN';
+    if (fatherAlive &&
+        ((data['fatherPhone'] ?? '').trim().isNotEmpty ||
+            (data['fatherEmail'] ?? '').trim().isNotEmpty)) {
       return 'FATHER';
     }
-    if ((data['motherPhone'] ?? '').trim().isNotEmpty || (data['motherEmail'] ?? '').trim().isNotEmpty) {
+    if (motherAlive &&
+        ((data['motherPhone'] ?? '').trim().isNotEmpty ||
+            (data['motherEmail'] ?? '').trim().isNotEmpty)) {
       return 'MOTHER';
     }
+    if ((data['guardianPhone'] ?? '').trim().isNotEmpty ||
+        (data['guardianEmail'] ?? '').trim().isNotEmpty ||
+        (data['guardianFirstName'] ?? '').trim().isNotEmpty) {
+      return 'GUARDIAN';
+    }
+    if (fatherAlive) return 'FATHER';
+    if (motherAlive) return 'MOTHER';
     return 'GUARDIAN';
   }
 

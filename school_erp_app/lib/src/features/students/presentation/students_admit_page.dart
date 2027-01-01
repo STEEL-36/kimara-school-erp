@@ -165,8 +165,56 @@ class _StudentsAdmitPageState extends ConsumerState<StudentsAdmitPage> with Sing
     return null;
   }
 
+  bool get _fatherAlive => _fatherLivingStatus != 'DECEASED';
+  bool get _motherAlive => _motherLivingStatus != 'DECEASED';
+  bool get _bothParentsDeceased => !_fatherAlive && !_motherAlive;
+
+  List<String> get _livingPrimaryContacts => [
+        if (_fatherAlive) 'FATHER',
+        if (_motherAlive) 'MOTHER',
+        'GUARDIAN',
+      ];
+
+  void _syncPrimaryContactWithLivingStatus() {
+    final allowed = _livingPrimaryContacts;
+    if (!allowed.contains(_primaryContact)) {
+      _primaryContact = allowed.first;
+    }
+  }
+
+  String? _validateParentGuardianRules() {
+    if (_primaryContact == 'FATHER' && !_fatherAlive) {
+      return 'Primary contact cannot be Father when Father is marked deceased.';
+    }
+    if (_primaryContact == 'MOTHER' && !_motherAlive) {
+      return 'Primary contact cannot be Mother when Mother is marked deceased.';
+    }
+    if (_bothParentsDeceased) {
+      final hasName = _guardianFirstName.text.trim().isNotEmpty || _guardianLastName.text.trim().isNotEmpty;
+      final hasPhone = _guardianPhone.text.trim().isNotEmpty;
+      if (!hasName || !hasPhone) {
+        return 'Guardian name and phone number are required when both parents are deceased.';
+      }
+    } else {
+      final hasLivingPhone =
+          (_fatherAlive && _fatherPhone.text.trim().isNotEmpty) ||
+          (_motherAlive && _motherPhone.text.trim().isNotEmpty) ||
+          _guardianPhone.text.trim().isNotEmpty;
+      if (!hasLivingPhone) {
+        return 'Provide at least one phone number for a living parent or guardian.';
+      }
+    }
+    return null;
+  }
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    final parentError = _validateParentGuardianRules();
+    if (parentError != null) {
+      setState(() => _submitError = parentError);
+      _tabs.animateTo(2);
+      return;
+    }
     final nationalityError = _nationalityValidator();
     if (nationalityError != null) {
       setState(() => _submitError = nationalityError);
@@ -576,7 +624,10 @@ class _StudentsAdmitPageState extends ConsumerState<StudentsAdmitPage> with Sing
         ),
       ]);
 
-  Widget _parentsTab() => _scroll([
+  Widget _parentsTab() {
+    final allowedPrimary = _livingPrimaryContacts;
+    final effectivePrimary = allowedPrimary.contains(_primaryContact) ? _primaryContact : allowedPrimary.first;
+    return _scroll([
         ErpSectionCard(
           title: context.l10n.admitPrimaryContact,
           subtitle: context.l10n.admitPrimaryContactSubtitle,
@@ -584,93 +635,137 @@ class _StudentsAdmitPageState extends ConsumerState<StudentsAdmitPage> with Sing
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               DropdownButtonFormField<String>(
-                initialValue: _primaryContact,
+                key: ValueKey('admit-primary-$effectivePrimary-${allowedPrimary.join(",")}'),
+                initialValue: effectivePrimary,
                 decoration: InputDecoration(labelText: context.l10n.admitPrimaryContactRequired),
-                items: AdmissionOptions.primaryContacts
+                items: allowedPrimary
                     .map((c) => DropdownMenuItem(value: c, child: Text(AdmissionOptions.primaryContactLabels[c] ?? c)))
                     .toList(),
-                onChanged: (v) => setState(() => _primaryContact = v ?? _primaryContact),
+                onChanged: (v) => setState(() => _primaryContact = v ?? effectivePrimary),
               ),
+              if (_bothParentsDeceased) ...[
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  'Both parents are marked deceased. Guardian details and phone are required below.',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(color: Theme.of(context).colorScheme.primary),
+                ),
+              ] else if (!_fatherAlive || !_motherAlive) ...[
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  'A deceased parent cannot be selected for Parent Portal access; contact fields are optional for a deceased parent.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
             ],
           ),
         ),
         const SizedBox(height: AppSpacing.lg),
         ErpSectionCard(
           title: context.l10n.admitFather,
-          subtitle: context.l10n.admitParentSectionSubtitle,
+          subtitle: _fatherAlive ? context.l10n.admitParentSectionSubtitle : 'Marked deceased — contact fields are optional',
           child: Column(
             children: [
-              TextFormField(controller: _fatherFirstName, decoration: InputDecoration(labelText: context.l10n.hmFirstName), textCapitalization: TextCapitalization.words),
-              const SizedBox(height: AppSpacing.md),
-              TextFormField(controller: _fatherMiddleName, decoration: InputDecoration(labelText: context.l10n.admitMiddleName), textCapitalization: TextCapitalization.words),
-              const SizedBox(height: AppSpacing.md),
-              TextFormField(controller: _fatherLastName, decoration: InputDecoration(labelText: context.l10n.hmLastName), textCapitalization: TextCapitalization.words),
-              const SizedBox(height: AppSpacing.md),
-              ErpNidaField(controller: _fatherNida, label: context.l10n.admitNidaNumber),
-              const SizedBox(height: AppSpacing.md),
-              ErpPhoneField(controller: _fatherPhone, label: context.l10n.admitMobilePhone),
-              const SizedBox(height: AppSpacing.md),
-              TextFormField(controller: _fatherEmail, decoration: InputDecoration(labelText: context.l10n.admitEmailOptional), keyboardType: TextInputType.emailAddress),
-              const SizedBox(height: AppSpacing.md),
-              TextFormField(controller: _fatherOccupation, decoration: InputDecoration(labelText: context.l10n.admitOccupation)),
-              const SizedBox(height: AppSpacing.md),
               DropdownButtonFormField<String>(
                 initialValue: _fatherLivingStatus,
                 decoration: InputDecoration(labelText: context.l10n.admitLivingStatus),
                 items: AdmissionOptions.parentLivingStatuses
                     .map((s) => DropdownMenuItem(value: s, child: Text(AdmissionOptions.parentLivingStatusLabels[s] ?? s)))
                     .toList(),
-                onChanged: (v) => setState(() => _fatherLivingStatus = v ?? _fatherLivingStatus),
+                onChanged: (v) => setState(() {
+                  _fatherLivingStatus = v ?? _fatherLivingStatus;
+                  _syncPrimaryContactWithLivingStatus();
+                }),
               ),
+              const SizedBox(height: AppSpacing.md),
+              TextFormField(controller: _fatherFirstName, decoration: InputDecoration(labelText: context.l10n.hmFirstName), textCapitalization: TextCapitalization.words),
+              const SizedBox(height: AppSpacing.md),
+              TextFormField(controller: _fatherMiddleName, decoration: InputDecoration(labelText: context.l10n.admitMiddleName), textCapitalization: TextCapitalization.words),
+              const SizedBox(height: AppSpacing.md),
+              TextFormField(controller: _fatherLastName, decoration: InputDecoration(labelText: context.l10n.hmLastName), textCapitalization: TextCapitalization.words),
+              if (_fatherAlive) ...[
+                const SizedBox(height: AppSpacing.md),
+                ErpNidaField(controller: _fatherNida, label: context.l10n.admitNidaNumber),
+                const SizedBox(height: AppSpacing.md),
+                ErpPhoneField(controller: _fatherPhone, label: context.l10n.admitMobilePhone),
+                const SizedBox(height: AppSpacing.md),
+                TextFormField(controller: _fatherEmail, decoration: InputDecoration(labelText: context.l10n.admitEmailOptional), keyboardType: TextInputType.emailAddress),
+                const SizedBox(height: AppSpacing.md),
+                TextFormField(controller: _fatherOccupation, decoration: InputDecoration(labelText: context.l10n.admitOccupation)),
+              ],
             ],
           ),
         ),
         const SizedBox(height: AppSpacing.lg),
         ErpSectionCard(
           title: context.l10n.admitMother,
-          subtitle: context.l10n.admitMotherSectionSubtitle,
+          subtitle: _motherAlive ? context.l10n.admitMotherSectionSubtitle : 'Marked deceased — contact fields are optional',
           child: Column(
             children: [
-              TextFormField(controller: _motherFirstName, decoration: InputDecoration(labelText: context.l10n.hmFirstName), textCapitalization: TextCapitalization.words),
-              const SizedBox(height: AppSpacing.md),
-              TextFormField(controller: _motherMiddleName, decoration: InputDecoration(labelText: context.l10n.admitMiddleName), textCapitalization: TextCapitalization.words),
-              const SizedBox(height: AppSpacing.md),
-              TextFormField(controller: _motherLastName, decoration: InputDecoration(labelText: context.l10n.hmLastName), textCapitalization: TextCapitalization.words),
-              const SizedBox(height: AppSpacing.md),
-              ErpNidaField(controller: _motherNida, label: context.l10n.admitNidaNumber),
-              const SizedBox(height: AppSpacing.md),
-              ErpPhoneField(controller: _motherPhone, label: context.l10n.admitMobilePhone),
-              const SizedBox(height: AppSpacing.md),
-              TextFormField(controller: _motherEmail, decoration: InputDecoration(labelText: context.l10n.admitEmailOptional), keyboardType: TextInputType.emailAddress),
-              const SizedBox(height: AppSpacing.md),
-              TextFormField(controller: _motherOccupation, decoration: InputDecoration(labelText: context.l10n.admitOccupation)),
-              const SizedBox(height: AppSpacing.md),
               DropdownButtonFormField<String>(
                 initialValue: _motherLivingStatus,
                 decoration: InputDecoration(labelText: context.l10n.admitLivingStatus),
                 items: AdmissionOptions.parentLivingStatuses
                     .map((s) => DropdownMenuItem(value: s, child: Text(AdmissionOptions.parentLivingStatusLabels[s] ?? s)))
                     .toList(),
-                onChanged: (v) => setState(() => _motherLivingStatus = v ?? _motherLivingStatus),
+                onChanged: (v) => setState(() {
+                  _motherLivingStatus = v ?? _motherLivingStatus;
+                  _syncPrimaryContactWithLivingStatus();
+                }),
               ),
+              const SizedBox(height: AppSpacing.md),
+              TextFormField(controller: _motherFirstName, decoration: InputDecoration(labelText: context.l10n.hmFirstName), textCapitalization: TextCapitalization.words),
+              const SizedBox(height: AppSpacing.md),
+              TextFormField(controller: _motherMiddleName, decoration: InputDecoration(labelText: context.l10n.admitMiddleName), textCapitalization: TextCapitalization.words),
+              const SizedBox(height: AppSpacing.md),
+              TextFormField(controller: _motherLastName, decoration: InputDecoration(labelText: context.l10n.hmLastName), textCapitalization: TextCapitalization.words),
+              if (_motherAlive) ...[
+                const SizedBox(height: AppSpacing.md),
+                ErpNidaField(controller: _motherNida, label: context.l10n.admitNidaNumber),
+                const SizedBox(height: AppSpacing.md),
+                ErpPhoneField(controller: _motherPhone, label: context.l10n.admitMobilePhone),
+                const SizedBox(height: AppSpacing.md),
+                TextFormField(controller: _motherEmail, decoration: InputDecoration(labelText: context.l10n.admitEmailOptional), keyboardType: TextInputType.emailAddress),
+                const SizedBox(height: AppSpacing.md),
+                TextFormField(controller: _motherOccupation, decoration: InputDecoration(labelText: context.l10n.admitOccupation)),
+              ],
             ],
           ),
         ),
         const SizedBox(height: AppSpacing.lg),
         ErpSectionCard(
-          title: context.l10n.admitGuardianIfDifferent,
-          subtitle: context.l10n.admitGuardianSectionSubtitle,
+          title: _bothParentsDeceased ? 'Guardian (Required) *' : context.l10n.admitGuardianIfDifferent,
+          subtitle: _bothParentsDeceased
+              ? 'Both parents are deceased — enter the guardian responsible for the student'
+              : context.l10n.admitGuardianSectionSubtitle,
           child: Column(
             children: [
-              TextFormField(controller: _guardianFirstName, decoration: InputDecoration(labelText: context.l10n.hmFirstName), textCapitalization: TextCapitalization.words),
+              TextFormField(
+                controller: _guardianFirstName,
+                decoration: InputDecoration(
+                  labelText: _bothParentsDeceased ? '${context.l10n.hmFirstName} *' : context.l10n.hmFirstName,
+                ),
+                textCapitalization: TextCapitalization.words,
+                validator: _bothParentsDeceased ? _req : null,
+              ),
               const SizedBox(height: AppSpacing.md),
               TextFormField(controller: _guardianMiddleName, decoration: InputDecoration(labelText: context.l10n.admitMiddleName), textCapitalization: TextCapitalization.words),
               const SizedBox(height: AppSpacing.md),
-              TextFormField(controller: _guardianLastName, decoration: InputDecoration(labelText: context.l10n.hmLastName), textCapitalization: TextCapitalization.words),
+              TextFormField(
+                controller: _guardianLastName,
+                decoration: InputDecoration(
+                  labelText: _bothParentsDeceased ? '${context.l10n.hmLastName} *' : context.l10n.hmLastName,
+                ),
+                textCapitalization: TextCapitalization.words,
+                validator: _bothParentsDeceased ? _req : null,
+              ),
               const SizedBox(height: AppSpacing.md),
               ErpNidaField(controller: _guardianNida, label: context.l10n.admitNidaNumber),
               const SizedBox(height: AppSpacing.md),
-              ErpPhoneField(controller: _guardianPhone, label: context.l10n.admitMobilePhone),
+              ErpPhoneField(
+                controller: _guardianPhone,
+                label: _bothParentsDeceased ? '${context.l10n.admitMobilePhone} *' : context.l10n.admitMobilePhone,
+                validator: _bothParentsDeceased ? _req : null,
+              ),
               const SizedBox(height: AppSpacing.md),
               TextFormField(controller: _guardianEmail, decoration: InputDecoration(labelText: context.l10n.admitEmailOptional), keyboardType: TextInputType.emailAddress),
               const SizedBox(height: AppSpacing.md),
@@ -698,6 +793,7 @@ class _StudentsAdmitPageState extends ConsumerState<StudentsAdmitPage> with Sing
           onChanged: () => setState(() {}),
         ),
       ]);
+  }
 
   Widget _academicTab() => _scroll([
         ErpSectionCard(

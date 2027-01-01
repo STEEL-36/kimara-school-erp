@@ -52,10 +52,12 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
   final _motherLastName = TextEditingController();
   final _motherNida = TextEditingController();
   final _motherPhone = TextEditingController();
+  final _motherEmail = TextEditingController();
   final _guardianFirstName = TextEditingController();
   final _guardianLastName = TextEditingController();
   final _guardianNida = TextEditingController();
   final _guardianPhone = TextEditingController();
+  final _guardianEmail = TextEditingController();
   final _guardianRelation = TextEditingController();
   final _healthNotes = TextEditingController();
   final _pickupPoint = TextEditingController();
@@ -66,6 +68,9 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
   var _religion = AdmissionOptions.religions.first;
   var _nationalityOption = defaultNationality;
   var _studentStatus = AdmissionOptions.studentStatuses.first;
+  var _primaryContact = AdmissionOptions.primaryContacts.first;
+  var _fatherLivingStatus = AdmissionOptions.parentLivingStatuses.first;
+  var _motherLivingStatus = AdmissionOptions.parentLivingStatuses.first;
   String? _className;
   String? _streamName;
   String? _route;
@@ -96,10 +101,12 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
     _motherLastName.dispose();
     _motherNida.dispose();
     _motherPhone.dispose();
+    _motherEmail.dispose();
     _guardianFirstName.dispose();
     _guardianLastName.dispose();
     _guardianNida.dispose();
     _guardianPhone.dispose();
+    _guardianEmail.dispose();
     _guardianRelation.dispose();
     _healthNotes.dispose();
     _pickupPoint.dispose();
@@ -130,13 +137,26 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
     _motherLastName.text = reg.motherLastName ?? '';
     _motherNida.text = TanzanianNida.format(reg.motherNida ?? '') ?? (reg.motherNida ?? '');
     _motherPhone.text = reg.motherPhone ?? '';
+    _motherEmail.text = reg.motherEmail ?? '';
     _guardianFirstName.text = reg.guardianFirstName ?? '';
     _guardianLastName.text = reg.guardianLastName ?? '';
     _guardianNida.text = TanzanianNida.format(reg.guardianNida ?? '') ?? (reg.guardianNida ?? '');
     _guardianPhone.text = reg.guardianPhone ?? '';
+    _guardianEmail.text = reg.guardianEmail ?? '';
     _guardianRelation.text = reg.guardianRelation ?? '';
     _healthNotes.text = reg.healthNotes ?? '';
     _pickupPoint.text = reg.pickupPoint ?? '';
+
+    _fatherLivingStatus = AdmissionOptions.parentLivingStatuses.contains(reg.fatherLivingStatus)
+        ? reg.fatherLivingStatus
+        : AdmissionOptions.parentLivingStatuses.first;
+    _motherLivingStatus = AdmissionOptions.parentLivingStatuses.contains(reg.motherLivingStatus)
+        ? reg.motherLivingStatus
+        : AdmissionOptions.parentLivingStatuses.first;
+    _primaryContact = AdmissionOptions.primaryContacts.contains(reg.primaryContact ?? '')
+        ? reg.primaryContact!
+        : AdmissionOptions.primaryContacts.first;
+    _syncPrimaryContactWithLivingStatus();
 
     _gender = AdmissionOptions.genders.contains(reg.gender) ? reg.gender : AdmissionOptions.genders.first;
     _studentType = AdmissionOptions.studentTypes.contains(reg.studentType)
@@ -163,8 +183,33 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
     }
   }
 
+  bool get _fatherAlive => _fatherLivingStatus != 'DECEASED';
+  bool get _motherAlive => _motherLivingStatus != 'DECEASED';
+  bool get _bothParentsDeceased => !_fatherAlive && !_motherAlive;
+
+  List<String> get _livingPrimaryContacts => [
+        if (_fatherAlive) 'FATHER',
+        if (_motherAlive) 'MOTHER',
+        'GUARDIAN',
+      ];
+
+  void _syncPrimaryContactWithLivingStatus() {
+    final allowed = _livingPrimaryContacts;
+    if (!allowed.contains(_primaryContact)) {
+      _primaryContact = allowed.first;
+    }
+  }
+
+  String? _req(String? v) => v == null || v.trim().isEmpty ? context.l10n.requiredField : null;
+
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
+    if (_bothParentsDeceased &&
+        ((_guardianFirstName.text.trim().isEmpty && _guardianLastName.text.trim().isEmpty) ||
+            _guardianPhone.text.trim().isEmpty)) {
+      setState(() => _submitError = 'Guardian name and phone number are required when both parents are deceased.');
+      return;
+    }
 
     final classes = ref.read(admissionClassOptionsProvider);
     _className ??= _selectedClass(classes);
@@ -204,18 +249,23 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
         studentType: _studentType,
         fatherFirstName: _trimOrNull(_fatherFirstName.text),
         fatherLastName: _trimOrNull(_fatherLastName.text),
+        fatherLivingStatus: _fatherLivingStatus,
         fatherNida: _nidaOrNull(_fatherNida.text),
         fatherPhone: _trimOrNull(_fatherPhone.text),
         fatherEmail: _trimOrNull(_fatherEmail.text),
         motherFirstName: _trimOrNull(_motherFirstName.text),
         motherLastName: _trimOrNull(_motherLastName.text),
+        motherLivingStatus: _motherLivingStatus,
         motherNida: _nidaOrNull(_motherNida.text),
         motherPhone: _trimOrNull(_motherPhone.text),
+        motherEmail: _trimOrNull(_motherEmail.text),
         guardianFirstName: _trimOrNull(_guardianFirstName.text),
         guardianLastName: _trimOrNull(_guardianLastName.text),
         guardianNida: _nidaOrNull(_guardianNida.text),
         guardianPhone: _trimOrNull(_guardianPhone.text),
+        guardianEmail: _trimOrNull(_guardianEmail.text),
         guardianRelation: _trimOrNull(_guardianRelation.text),
+        primaryContact: _primaryContact,
         healthNotes: _trimOrNull(_healthNotes.text),
         transportRequired: _transportRequired,
         route: _transportRequired ? _route : null,
@@ -477,8 +527,35 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
                 const SizedBox(height: AppSpacing.lg),
                 ErpSectionCard(
                   title: context.l10n.seParentsGuardian,
+                  subtitle: _bothParentsDeceased
+                      ? 'Both parents are deceased — Guardian details and phone are required'
+                      : null,
                   child: Column(
                     children: [
+                      DropdownButtonFormField<String>(
+                        key: ValueKey('edit-primary-$_primaryContact-${_livingPrimaryContacts.join(",")}'),
+                        initialValue: _livingPrimaryContacts.contains(_primaryContact)
+                            ? _primaryContact
+                            : _livingPrimaryContacts.first,
+                        decoration: InputDecoration(labelText: context.l10n.admitPrimaryContactRequired),
+                        items: _livingPrimaryContacts
+                            .map((c) => DropdownMenuItem(value: c, child: Text(AdmissionOptions.primaryContactLabels[c] ?? c)))
+                            .toList(),
+                        onChanged: (v) => setState(() => _primaryContact = v ?? _primaryContact),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      DropdownButtonFormField<String>(
+                        initialValue: _fatherLivingStatus,
+                        decoration: InputDecoration(labelText: '${context.l10n.admitFather} — ${context.l10n.admitLivingStatus}'),
+                        items: AdmissionOptions.parentLivingStatuses
+                            .map((s) => DropdownMenuItem(value: s, child: Text(AdmissionOptions.parentLivingStatusLabels[s] ?? s)))
+                            .toList(),
+                        onChanged: (v) => setState(() {
+                          _fatherLivingStatus = v ?? _fatherLivingStatus;
+                          _syncPrimaryContactWithLivingStatus();
+                        }),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
                       TextFormField(
                         controller: _fatherFirstName,
                         decoration: InputDecoration(labelText: context.l10n.seFatherFirstName),
@@ -490,17 +567,31 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
                         decoration: InputDecoration(labelText: context.l10n.seFatherLastName),
                         textCapitalization: TextCapitalization.words,
                       ),
-                      const SizedBox(height: AppSpacing.md),
-                      ErpNidaField(controller: _fatherNida, label: context.l10n.admitNidaNumber),
-                      const SizedBox(height: AppSpacing.md),
-                      ErpPhoneField(controller: _fatherPhone, label: context.l10n.seFatherPhone),
-                      const SizedBox(height: AppSpacing.md),
-                      TextFormField(
-                        controller: _fatherEmail,
-                        decoration: InputDecoration(labelText: context.l10n.seFatherEmailOptional),
-                        keyboardType: TextInputType.emailAddress,
-                      ),
+                      if (_fatherAlive) ...[
+                        const SizedBox(height: AppSpacing.md),
+                        ErpNidaField(controller: _fatherNida, label: context.l10n.admitNidaNumber),
+                        const SizedBox(height: AppSpacing.md),
+                        ErpPhoneField(controller: _fatherPhone, label: context.l10n.seFatherPhone),
+                        const SizedBox(height: AppSpacing.md),
+                        TextFormField(
+                          controller: _fatherEmail,
+                          decoration: InputDecoration(labelText: context.l10n.seFatherEmailOptional),
+                          keyboardType: TextInputType.emailAddress,
+                        ),
+                      ],
                       const SizedBox(height: AppSpacing.lg),
+                      DropdownButtonFormField<String>(
+                        initialValue: _motherLivingStatus,
+                        decoration: InputDecoration(labelText: '${context.l10n.admitMother} — ${context.l10n.admitLivingStatus}'),
+                        items: AdmissionOptions.parentLivingStatuses
+                            .map((s) => DropdownMenuItem(value: s, child: Text(AdmissionOptions.parentLivingStatusLabels[s] ?? s)))
+                            .toList(),
+                        onChanged: (v) => setState(() {
+                          _motherLivingStatus = v ?? _motherLivingStatus;
+                          _syncPrimaryContactWithLivingStatus();
+                        }),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
                       TextFormField(
                         controller: _motherFirstName,
                         decoration: InputDecoration(labelText: context.l10n.seMotherFirstName),
@@ -512,26 +603,56 @@ class _StudentEditPageState extends ConsumerState<StudentEditPage> {
                         decoration: InputDecoration(labelText: context.l10n.seMotherLastName),
                         textCapitalization: TextCapitalization.words,
                       ),
-                      const SizedBox(height: AppSpacing.md),
-                      ErpNidaField(controller: _motherNida, label: context.l10n.admitNidaNumber),
-                      const SizedBox(height: AppSpacing.md),
-                      ErpPhoneField(controller: _motherPhone, label: context.l10n.seMotherPhone),
+                      if (_motherAlive) ...[
+                        const SizedBox(height: AppSpacing.md),
+                        ErpNidaField(controller: _motherNida, label: context.l10n.admitNidaNumber),
+                        const SizedBox(height: AppSpacing.md),
+                        ErpPhoneField(controller: _motherPhone, label: context.l10n.seMotherPhone),
+                        const SizedBox(height: AppSpacing.md),
+                        TextFormField(
+                          controller: _motherEmail,
+                          decoration: InputDecoration(labelText: context.l10n.admitEmailOptional),
+                          keyboardType: TextInputType.emailAddress,
+                        ),
+                      ],
                       const SizedBox(height: AppSpacing.lg),
                       TextFormField(
                         controller: _guardianFirstName,
-                        decoration: InputDecoration(labelText: context.l10n.seGuardianFirstNameIfDifferent),
+                        decoration: InputDecoration(
+                          labelText: _bothParentsDeceased
+                              ? '${context.l10n.seGuardianFirstNameIfDifferent} *'
+                              : context.l10n.seGuardianFirstNameIfDifferent,
+                        ),
                         textCapitalization: TextCapitalization.words,
+                        validator: _bothParentsDeceased ? _req : null,
                       ),
                       const SizedBox(height: AppSpacing.md),
                       TextFormField(
                         controller: _guardianLastName,
-                        decoration: InputDecoration(labelText: context.l10n.seGuardianLastName),
+                        decoration: InputDecoration(
+                          labelText: _bothParentsDeceased
+                              ? '${context.l10n.seGuardianLastName} *'
+                              : context.l10n.seGuardianLastName,
+                        ),
                         textCapitalization: TextCapitalization.words,
+                        validator: _bothParentsDeceased ? _req : null,
                       ),
                       const SizedBox(height: AppSpacing.md),
                       ErpNidaField(controller: _guardianNida, label: context.l10n.admitNidaNumber),
                       const SizedBox(height: AppSpacing.md),
-                      ErpPhoneField(controller: _guardianPhone, label: context.l10n.seGuardianPhone),
+                      ErpPhoneField(
+                        controller: _guardianPhone,
+                        label: _bothParentsDeceased
+                            ? '${context.l10n.seGuardianPhone} *'
+                            : context.l10n.seGuardianPhone,
+                        validator: _bothParentsDeceased ? _req : null,
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      TextFormField(
+                        controller: _guardianEmail,
+                        decoration: InputDecoration(labelText: context.l10n.admitEmailOptional),
+                        keyboardType: TextInputType.emailAddress,
+                      ),
                       const SizedBox(height: AppSpacing.md),
                       TextFormField(
                         controller: _guardianRelation,

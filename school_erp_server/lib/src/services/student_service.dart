@@ -80,6 +80,7 @@ class StudentService {
       throw ArgumentError('previousSchool is required for transfer students');
     }
     _validateNidaFields(base);
+    _validateParentLivingRules(base);
     final canonicalClass = await _validateSchoolStructureFit(
       schoolId: base.schoolId,
       className: base.className,
@@ -90,7 +91,9 @@ class StudentService {
     final registration = StudentRegistration.fromJson({
       ..._normalizeNidaInJson(base.toJson()),
       if (canonicalClass != null) 'className': canonicalClass,
-      if (base.primaryContact == null || base.primaryContact!.isEmpty) 'primaryContact': 'FATHER',
+      'fatherLivingStatus': _normalizeLivingStatus(base.fatherLivingStatus),
+      'motherLivingStatus': _normalizeLivingStatus(base.motherLivingStatus),
+      'primaryContact': _resolveLivingPrimaryContact(base),
       'studentStatus': 'PENDING_APPROVAL',
       'academicApprovalStatus': 'PENDING',
       'transportApprovalStatus': base.transportRequired ? 'PENDING' : 'NOT_APPLICABLE',
@@ -139,6 +142,7 @@ class StudentService {
       transportRequired: base.transportRequired,
     );
     _validateNidaFields(base);
+    _validateParentLivingRules(base);
 
     final nowIso = DateTime.now().toUtc().toIso8601String();
     final isBoarding = base.studentType == 'BOARDING';
@@ -160,7 +164,9 @@ class StudentService {
       'academicUnit': inferredUnit,
       'division': inferredDivision,
       'boardingStatus': isBoarding ? 'BOARDING' : 'DAY',
-      if (base.primaryContact == null || base.primaryContact!.isEmpty) 'primaryContact': 'FATHER',
+      'fatherLivingStatus': _normalizeLivingStatus(base.fatherLivingStatus),
+      'motherLivingStatus': _normalizeLivingStatus(base.motherLivingStatus),
+      'primaryContact': _resolveLivingPrimaryContact(base),
       'studentStatus': 'ACTIVE',
       'academicApprovalStatus': 'ACCEPTED',
       'academicApprovedBy': approvedBy,
@@ -443,6 +449,7 @@ class StudentService {
       'financeApprovedAt': current.financeApprovedAt,
       'assignedFeeCharges': current.assignedFeeCharges,
     });
+    _validateParentLivingRules(merged);
 
     var boarding = current.boardingApprovalStatus;
     var transport = current.transportApprovalStatus;
@@ -478,11 +485,75 @@ class StudentService {
 
     final updated = StudentRegistration.fromJson({
       ...merged.toJson(),
+      'fatherLivingStatus': _normalizeLivingStatus(merged.fatherLivingStatus),
+      'motherLivingStatus': _normalizeLivingStatus(merged.motherLivingStatus),
+      'primaryContact': _resolveLivingPrimaryContact(merged),
       'boardingApprovalStatus': boarding,
       'transportApprovalStatus': transport,
       'studentStatus': studentStatus,
     });
-    return _repository.saveStudent(updated);
+    final saved = await _repository.saveStudent(updated);
+    await _ensureParentAccount(saved);
+    return saved;
+  }
+
+  static String _normalizeLivingStatus(String? raw) {
+    return (raw ?? '').trim().toUpperCase() == 'DECEASED' ? 'DECEASED' : 'ALIVE';
+  }
+
+  static void _validateParentLivingRules(StudentRegistration student) {
+    final fatherStatus = _normalizeLivingStatus(student.fatherLivingStatus);
+    final motherStatus = _normalizeLivingStatus(student.motherLivingStatus);
+    final explicitPrimary = (student.primaryContact ?? '').trim().toUpperCase();
+
+    if (explicitPrimary == 'FATHER' && fatherStatus == 'DECEASED') {
+      throw ArgumentError(
+        'Primary contact cannot be FATHER when father is marked DECEASED (choose MOTHER or GUARDIAN)',
+      );
+    }
+    if (explicitPrimary == 'MOTHER' && motherStatus == 'DECEASED') {
+      throw ArgumentError(
+        'Primary contact cannot be MOTHER when mother is marked DECEASED (choose FATHER or GUARDIAN)',
+      );
+    }
+    if (fatherStatus == 'DECEASED' && motherStatus == 'DECEASED') {
+      final hasGuardianName = (student.guardianFirstName ?? '').trim().isNotEmpty ||
+          (student.guardianLastName ?? '').trim().isNotEmpty;
+      final hasGuardianPhone = (student.guardianPhone ?? '').trim().isNotEmpty;
+      if (!hasGuardianName || !hasGuardianPhone) {
+        throw ArgumentError(
+          'Guardian name and phone number are required when both parents are deceased',
+        );
+      }
+    }
+  }
+
+  static String _resolveLivingPrimaryContact(StudentRegistration student) {
+    final fatherAlive = _normalizeLivingStatus(student.fatherLivingStatus) == 'ALIVE';
+    final motherAlive = _normalizeLivingStatus(student.motherLivingStatus) == 'ALIVE';
+    final explicit = (student.primaryContact ?? '').trim().toUpperCase();
+    if (explicit == 'FATHER' && fatherAlive) return 'FATHER';
+    if (explicit == 'MOTHER' && motherAlive) return 'MOTHER';
+    if (explicit == 'GUARDIAN') return 'GUARDIAN';
+
+    if (fatherAlive &&
+        ((student.fatherPhone ?? '').trim().isNotEmpty ||
+            (student.fatherEmail ?? '').trim().isNotEmpty)) {
+      return 'FATHER';
+    }
+    if (motherAlive &&
+        ((student.motherPhone ?? '').trim().isNotEmpty ||
+            (student.motherEmail ?? '').trim().isNotEmpty)) {
+      return 'MOTHER';
+    }
+    if ((student.guardianPhone ?? '').trim().isNotEmpty ||
+        (student.guardianEmail ?? '').trim().isNotEmpty ||
+        (student.guardianFirstName ?? '').trim().isNotEmpty) {
+      return 'GUARDIAN';
+    }
+    if (fatherAlive) return 'FATHER';
+    if (motherAlive) return 'MOTHER';
+    return 'GUARDIAN';
   }
 
   Future<List<StudentRegistration>> listPendingAssignments(String area, {String? schoolId}) async {

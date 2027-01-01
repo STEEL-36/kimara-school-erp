@@ -77,6 +77,8 @@ class ParentProvisioningService {
   void bindMessageDelivery(MessageDeliveryService? service) => _messageDelivery = service;
 
   ParentContactCandidate? resolvePrimaryContact(StudentRegistration student) {
+    final fatherDeceased = student.fatherLivingStatus.trim().toUpperCase() == 'DECEASED';
+    final motherDeceased = student.motherLivingStatus.trim().toUpperCase() == 'DECEASED';
     final primary = (student.primaryContact ?? '').trim().toUpperCase();
     final ordered = <String>[
       if (primary == 'FATHER' || primary == 'MOTHER' || primary == 'GUARDIAN') primary,
@@ -87,6 +89,8 @@ class ParentProvisioningService {
     final seen = <String>{};
     for (final rel in ordered) {
       if (!seen.add(rel)) continue;
+      if (rel == 'FATHER' && fatherDeceased) continue;
+      if (rel == 'MOTHER' && motherDeceased) continue;
       final candidate = _contactForRelationship(student, rel);
       if (candidate != null && _hasUsableEmail(candidate.email)) return candidate;
     }
