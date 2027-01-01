@@ -818,6 +818,8 @@ class SchoolErpServer {
     _studentService.bindParentProvisioning(_parentProvisioningService);
     _studentService.bindBrandingService(_schoolBrandingService);
     _studentService.bindSchoolConfig(_schoolConfigRepository);
+    _schoolDriverService.bindLeaveRepository(_studentLeaveService.leaveRepo, students: _studentService);
+    _headDriverService.bindLeaveRepository(_studentLeaveService.leaveRepo, students: _studentService);
     _academicStructureService.bindBranding(_schoolBrandingService, schoolId: 'sch-1');
     _headmasterService.bindBranding(_schoolBrandingService);
     _schoolDirectorService.bindBranding(_schoolBrandingService);

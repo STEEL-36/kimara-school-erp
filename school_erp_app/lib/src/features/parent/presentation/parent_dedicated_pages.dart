@@ -11,6 +11,7 @@ import 'package:school_erp_app/src/features/parent/config/parent_modules.dart';
 import 'package:school_erp_app/src/features/parent/data/parent_repository.dart';
 import 'package:school_erp_app/src/features/parent/presentation/parent_shared_widgets.dart';
 import 'package:school_erp_app/src/features/parent/providers/parent_provider.dart';
+import 'package:school_erp_app/src/shared/widgets/erp_date_field.dart';
 import 'package:school_erp_app/src/shared/widgets/erp_empty_state.dart';
 import 'package:school_erp_app/src/shared/widgets/erp_skeleton.dart';
 import 'package:school_erp_app/src/shared/widgets/erp_page_scaffold.dart';
@@ -55,14 +56,28 @@ class ParentLeavePage extends ConsumerStatefulWidget {
 }
 
 class _ParentLeavePageState extends ConsumerState<ParentLeavePage> {
-  final _reasonCtrl = TextEditingController();
+  static const _leaveReasons = <String, String>{
+    'FAMILY_EVENT': 'Family Event',
+    'MEDICAL': 'Medical / Illness',
+    'MEDICAL_APPOINTMENT': 'Medical Appointment',
+    'HOSPITAL_TREATMENT': 'Hospital Treatment',
+    'TRAVEL': 'Travel',
+    'RELIGIOUS': 'Religious Observance',
+    'EMERGENCY': 'Family Emergency',
+    'OTHER': 'Other',
+  };
+
+  final _detailsCtrl = TextEditingController();
+  final _guardianCollectorCtrl = TextEditingController();
   final _startCtrl = TextEditingController();
   final _endCtrl = TextEditingController();
+  var _reasonCode = 'FAMILY_EVENT';
   var _saving = false;
 
   @override
   void dispose() {
-    _reasonCtrl.dispose();
+    _detailsCtrl.dispose();
+    _guardianCollectorCtrl.dispose();
     _startCtrl.dispose();
     _endCtrl.dispose();
     super.dispose();
@@ -84,11 +99,37 @@ class _ParentLeavePageState extends ConsumerState<ParentLeavePage> {
             title: l10n.parentNewRequest,
             child: Column(
               children: [
-                TextField(controller: _startCtrl, decoration: InputDecoration(labelText: l10n.examinationsStartDate)),
+                DropdownButtonFormField<String>(
+                  initialValue: _reasonCode,
+                  decoration: InputDecoration(labelText: l10n.reasonLabel),
+                  items: _leaveReasons.entries
+                      .map((e) => DropdownMenuItem(value: e.key, child: Text(e.value)))
+                      .toList(),
+                  onChanged: (v) => setState(() => _reasonCode = v ?? _reasonCode),
+                ),
                 const SizedBox(height: AppSpacing.sm),
-                TextField(controller: _endCtrl, decoration: InputDecoration(labelText: l10n.examinationsEndDate)),
+                ErpDateField(
+                  controller: _startCtrl,
+                  label: l10n.examinationsStartDate,
+                  firstDate: DateTime.now().subtract(const Duration(days: 7)),
+                ),
                 const SizedBox(height: AppSpacing.sm),
-                TextField(controller: _reasonCtrl, decoration: InputDecoration(labelText: l10n.reasonLabel), maxLines: 2),
+                ErpDateField(
+                  controller: _endCtrl,
+                  label: l10n.examinationsEndDate,
+                  firstDate: DateTime.now().subtract(const Duration(days: 7)),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                TextField(
+                  controller: _detailsCtrl,
+                  decoration: const InputDecoration(labelText: 'Details / explanation'),
+                  maxLines: 2,
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                TextField(
+                  controller: _guardianCollectorCtrl,
+                  decoration: const InputDecoration(labelText: 'Person picking up student (Optional)'),
+                ),
                 const SizedBox(height: AppSpacing.md),
                 FilledButton(
                   onPressed: _saving ? null : _submit,
@@ -109,12 +150,17 @@ class _ParentLeavePageState extends ConsumerState<ParentLeavePage> {
                 separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.sm),
                 itemBuilder: (_, i) {
                   final item = items[i];
+                  final from = '${item['departureDate'] ?? item['startDate'] ?? ''}';
+                  final to = '${item['returnDate'] ?? item['endDate'] ?? ''}';
+                  final stage = '${item['currentStage'] ?? ''}';
+                  final gatePass = '${item['gatePassNumber'] ?? ''}';
+                  final extra = [
+                    if (stage.isNotEmpty) 'Stage: $stage',
+                    if (gatePass.isNotEmpty) 'Gate pass: $gatePass',
+                  ].join(' · ');
                   return EnterpriseTimelineCard(
-                    title: item['reason']?.toString() ?? l10n.parentModLeaveTitle,
-                    subtitle: l10n.parentDateRange(
-                      '${item['startDate'] ?? ''}',
-                      '${item['endDate'] ?? ''}',
-                    ),
+                    title: '${_leaveReasons[item['reason']] ?? item['reason'] ?? l10n.parentModLeaveTitle}',
+                    subtitle: '${l10n.parentDateRange(from, to)}${extra.isEmpty ? '' : '\n$extra'}',
                     status: item['status']?.toString(),
                     leading: const Icon(Icons.event_busy_outlined),
                   );
@@ -130,14 +176,27 @@ class _ParentLeavePageState extends ConsumerState<ParentLeavePage> {
   Future<void> _submit() async {
     final studentId = useParentStudentId(ref);
     if (studentId == null) return;
+    final departure = _startCtrl.text.trim();
+    final returnDate = _endCtrl.text.trim();
+    if (departure.isEmpty || returnDate.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please select both departure and return dates.')),
+      );
+      return;
+    }
     setState(() => _saving = true);
     try {
       await ref.read(parentRepositoryProvider).createLeave({
         'studentId': studentId,
-        'startDate': _startCtrl.text.trim(),
-        'endDate': _endCtrl.text.trim(),
-        'reason': _reasonCtrl.text.trim(),
+        'departureDate': departure,
+        'returnDate': returnDate,
+        'reason': _reasonCode,
+        'details': _detailsCtrl.text.trim(),
+        if (_guardianCollectorCtrl.text.trim().isNotEmpty)
+          'guardianCollectingStudent': _guardianCollectorCtrl.text.trim(),
       });
+      _detailsCtrl.clear();
+      _guardianCollectorCtrl.clear();
       ref.invalidate(parentLeaveListProvider);
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.parentLeaveRequestSubmitted)));
     } catch (e) {

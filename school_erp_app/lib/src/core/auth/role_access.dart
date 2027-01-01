@@ -441,7 +441,12 @@ bool _roleRouteAllows(Set<UserRole> roles, String path) {
       UserRole.headmaster,
       UserRole.schoolDirector,
       UserRole.classTeacher,
+      UserRole.academicMaster,
       UserRole.headBoarding,
+      UserRole.boardingGuardian,
+      UserRole.schoolDoctor,
+      UserRole.schoolNurse,
+      UserRole.healthOfficer,
     });
   }
 

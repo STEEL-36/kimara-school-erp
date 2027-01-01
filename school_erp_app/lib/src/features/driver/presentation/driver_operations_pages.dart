@@ -128,13 +128,27 @@ class DriverPassengersPage extends ConsumerWidget {
             title: l10n.drvStudentsCount(items.length),
             child: Column(
               children: items
-                  .map((s) => ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: const CircleAvatar(child: Icon(Icons.person_outline, size: 18)),
-                        title: Text(s['studentName'] as String? ?? ''),
-                        subtitle: Text('${s['classLabel'] ?? ''} · ${s['pickupPoint'] ?? ''} → ${s['dropOffPoint'] ?? ''}\n${l10n.drvEmergencyContact(s['emergencyContact'] as String? ?? '—')}'),
-                        isThreeLine: true,
-                      ))
+                  .map((s) {
+                    final onLeave = s['onApprovedLeave'] == true;
+                    final leaveInfo = onLeave
+                        ? '\nON APPROVED LEAVE: ${s['leaveDepartureDate'] ?? ''} → ${s['leaveReturnDate'] ?? ''} (${s['leaveReason'] ?? ''})'
+                        : '';
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: CircleAvatar(
+                        child: Icon(
+                          onLeave ? Icons.event_busy_outlined : Icons.person_outline,
+                          size: 18,
+                        ),
+                      ),
+                      title: Text('${s['studentName'] ?? ''}${onLeave ? ' · ON LEAVE' : ''}'),
+                      subtitle: Text(
+                        '${s['classLabel'] ?? ''} · ${s['pickupPoint'] ?? ''} → ${s['dropOffPoint'] ?? ''}\n'
+                        '${l10n.drvEmergencyContact(s['emergencyContact'] as String? ?? '—')}$leaveInfo',
+                      ),
+                      isThreeLine: true,
+                    );
+                  })
                   .toList(),
             ),
           );

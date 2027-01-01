@@ -47,15 +47,16 @@ class WorkflowActionService {
   }) async {
     final normalized = actionType.toUpperCase();
     final finalApprove = normalized == 'FINAL_APPROVE';
-    if (!finalApprove && !_rbac.canReviewWorkflow(actorRole)) {
-      return {'error': 'Role cannot review workflow'};
-    }
     final expectedStage = await _transitionService.currentStage(
       requestId: requestId,
       workflowType: workflowType,
     );
     if (expectedStage == null) {
       return {'error': 'Workflow request does not exist'};
+    }
+    final isParentSubmitting = actorRole == ErpRole.parent && expectedStage == WorkflowStage.parentRequest;
+    if (!finalApprove && !isParentSubmitting && !_rbac.canReviewWorkflow(actorRole)) {
+      return {'error': 'Role cannot review workflow'};
     }
     if (finalApprove && !_canFinalApproveAtStage(actorRole, expectedStage)) {
       return {'error': 'Role cannot final approve at this stage'};

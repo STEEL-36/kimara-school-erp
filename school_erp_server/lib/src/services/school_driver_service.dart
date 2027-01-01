@@ -1,13 +1,23 @@
 import 'package:school_erp_server/src/models/head_driver.dart';
 import 'package:school_erp_server/src/models/school_driver.dart';
+import 'package:school_erp_server/src/models/student_leave.dart';
 import 'package:school_erp_server/src/repositories/head_driver_repository.dart';
 import 'package:school_erp_server/src/repositories/school_driver_repository.dart';
+import 'package:school_erp_server/src/repositories/student_leave_repository.dart';
+import 'package:school_erp_server/src/services/student_service.dart';
 
 class SchoolDriverService {
   SchoolDriverService(this._transportRepo, this._driverRepo);
 
   final HeadDriverRepository _transportRepo;
   final SchoolDriverRepository _driverRepo;
+  StudentLeaveRepository? _leaveRepo;
+  StudentService? _students;
+
+  void bindLeaveRepository(StudentLeaveRepository? leaveRepo, {StudentService? students}) {
+    _leaveRepo = leaveRepo;
+    if (students != null) _students = students;
+  }
 
   Future<Map<String, dynamic>> dashboardOverview(String userId) async {
     final ctx = await _resolveContext(userId);
@@ -22,7 +32,7 @@ class SchoolDriverService {
     final passengers = await _passengersForRoute(route.name);
     final inspection = await _driverRepo.latestInspection(driver.id);
     final activeTrip = await _driverRepo.activeTrip(driver.id);
-    final notifications = await _driverRepo.listNotifications(driver.id);
+    final notifications = await listNotifications(userId);
 
     final insuranceOk = _isDateValid(vehicle.insuranceExpiry);
     final licenseOk = _isDateValid(vehicle.licenseExpiry);
@@ -269,7 +279,47 @@ class SchoolDriverService {
   Future<List<DriverNotification>> listNotifications(String userId) async {
     final driverId = await _driverRepo.driverIdForUser(userId);
     if (driverId == null) return [];
-    return _driverRepo.listNotifications(driverId);
+    final base = await _driverRepo.listNotifications(driverId);
+    final ctx = await _resolveContext(userId);
+    if (ctx == null) return base;
+    final leaveAlerts = await _leaveNotificationsForDriver(ctx);
+    return [...leaveAlerts, ...base];
+  }
+
+  Future<List<DriverNotification>> _leaveNotificationsForDriver(_DriverContext ctx) async {
+    final leaveRepo = _leaveRepo;
+    if (leaveRepo == null) return const [];
+    final allLeaves = await leaveRepo.listAll();
+    final assignments = await _transportRepo.listStudentAssignments();
+    final routeStudentIds = {
+      for (final a in assignments)
+        if (a.routeName == ctx.route.name && a.status == 'ACTIVE') a.studentId,
+    };
+    final out = <DriverNotification>[];
+    for (final l in allLeaves) {
+      if (l.leaveMode != 'DAY_SCHOLAR') continue;
+      if (l.status != 'APPROVED' && l.status != 'STUDENT_RELEASED') continue;
+      final student = _students == null ? null : await _students!.getStudent(l.studentId);
+      final matchesRoute = routeStudentIds.contains(l.studentId) ||
+          (student != null &&
+              student.transportRequired &&
+              ((student.assignedTransportRoute ?? student.route ?? '').trim().toLowerCase() ==
+                      ctx.route.name.trim().toLowerCase() ||
+                  (student.assignedTransportDriver ?? '').trim().toLowerCase() ==
+                      ctx.driver.fullName.trim().toLowerCase()));
+      if (!matchesRoute) continue;
+      final stop = (student?.assignedTransportPickupPoint ?? student?.pickupPoint ?? '').trim();
+      final stopText = stop.isEmpty ? '' : ' · Stop: $stop';
+      out.add(DriverNotification(
+        id: 'leave-notif-${l.id}',
+        category: 'STUDENT_LEAVE',
+        title: 'Approved Leave: ${l.studentName} (${l.classLabel})',
+        message: '${l.departureDate} → ${l.returnDate} · ${l.reason}$stopText · Route: ${ctx.route.name}',
+        priority: 'HIGH',
+        createdAt: l.approvedAt ?? l.createdAt ?? '',
+      ));
+    }
+    return out;
   }
 
   Future<Map<String, dynamic>> personalReports(String userId) async {
@@ -299,13 +349,28 @@ class SchoolDriverService {
   Future<List<Map<String, dynamic>>> _passengersForRoute(String routeName) async {
     final students = await _transportRepo.listStudentAssignments();
     final active = students.where((s) => s.routeName == routeName && s.status == 'ACTIVE');
+    final leavesByStudent = <String, StudentLeaveRequest>{};
+    if (_leaveRepo != null) {
+      for (final l in await _leaveRepo!.listAll()) {
+        if (l.leaveMode == 'DAY_SCHOLAR' && (l.status == 'APPROVED' || l.status == 'STUDENT_RELEASED')) {
+          leavesByStudent[l.studentId] = l;
+        }
+      }
+    }
     final out = <Map<String, dynamic>>[];
     for (final s in active) {
       final detail = await _driverRepo.passengerDetailFor(s.studentId);
+      final leave = leavesByStudent[s.studentId];
       out.add({
         ...s.toJson(),
         'classLabel': detail['classLabel'],
         'emergencyContact': detail['emergencyContact'],
+        if (leave != null) ...{
+          'onApprovedLeave': true,
+          'leaveDepartureDate': leave.departureDate,
+          'leaveReturnDate': leave.returnDate,
+          'leaveReason': leave.reason,
+        },
       });
     }
     return out;

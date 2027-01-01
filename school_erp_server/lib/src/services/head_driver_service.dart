@@ -1,10 +1,19 @@
 import 'package:school_erp_server/src/models/head_driver.dart';
 import 'package:school_erp_server/src/repositories/head_driver_repository.dart';
+import 'package:school_erp_server/src/repositories/student_leave_repository.dart';
+import 'package:school_erp_server/src/services/student_service.dart';
 import 'package:school_erp_server/src/utils/tanzanian_driving_license.dart';
 
 class HeadDriverService {
   HeadDriverService(this._repo);
   final HeadDriverRepository _repo;
+  StudentLeaveRepository? _leaveRepo;
+  StudentService? _students;
+
+  void bindLeaveRepository(StudentLeaveRepository? leaveRepo, {StudentService? students}) {
+    _leaveRepo = leaveRepo;
+    if (students != null) _students = students;
+  }
 
   Future<Map<String, dynamic>> dashboardOverview() async {
     final vehicles = await _repo.listVehicles();
@@ -51,6 +60,25 @@ class HeadDriverService {
     final incidents = await _repo.listIncidents();
     for (final inc in incidents.where((i) => i.incidentType == 'BREAKDOWN')) {
       alerts.add({'title': 'Breakdown: ${inc.vehiclePlate}', 'type': 'BREAKDOWN', 'priority': 'HIGH'});
+    }
+    if (_leaveRepo != null) {
+      final assignedStudentIds = {for (final s in students) if (s.status == 'ACTIVE') s.studentId};
+      for (final l in await _leaveRepo!.listAll()) {
+        if (l.leaveMode != 'DAY_SCHOLAR') continue;
+        if (l.status != 'APPROVED' && l.status != 'STUDENT_RELEASED') continue;
+        final st = _students == null ? null : await _students!.getStudent(l.studentId);
+        final usesTransport = assignedStudentIds.contains(l.studentId) || (st?.transportRequired ?? false);
+        if (!usesTransport) continue;
+        final route = (st?.assignedTransportRoute ?? st?.route ?? '').trim();
+        final drv = (st?.assignedTransportDriver ?? '').trim();
+        final detail = [if (route.isNotEmpty) route, if (drv.isNotEmpty) drv].join(' · ');
+        alerts.add({
+          'title': 'Transport leave: ${l.studentName} (${l.departureDate} → ${l.returnDate})'
+              '${detail.isNotEmpty ? " [$detail]" : ""}',
+          'type': 'STUDENT_LEAVE',
+          'priority': 'MEDIUM',
+        });
+      }
     }
 
     return {

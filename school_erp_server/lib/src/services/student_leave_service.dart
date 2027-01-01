@@ -33,6 +33,8 @@ class StudentLeaveService {
   final SchoolBrandingService? _brandingService;
   final GatePassExport _gatePassExport;
 
+  StudentLeaveRepository get leaveRepo => _leaveRepo;
+
   Future<Map<String, dynamic>> createLeave(String parentUserId, Map<String, dynamic> body, {String? schoolId}) async {
     final studentId = body['studentId'] as String? ?? '';
     final summaries = await _students.listStudentsForParent(parentUserId);
@@ -85,9 +87,9 @@ class StudentLeaveService {
       parentUserId: parentUserId,
       leaveMode: leaveMode,
       reason: reason,
-      details: body['details'] as String? ?? '',
-      departureDate: body['departureDate'] as String? ?? '',
-      returnDate: body['returnDate'] as String? ?? '',
+      details: (body['details'] ?? body['notes'] ?? '') as String? ?? '',
+      departureDate: (body['departureDate'] ?? body['startDate'] ?? '') as String? ?? '',
+      returnDate: (body['returnDate'] ?? body['endDate'] ?? '') as String? ?? '',
       guardianCollectingStudent: body['guardianCollectingStudent'] as String?,
       attachments: (body['attachments'] as List<dynamic>? ?? []).map((e) => '$e').toList(),
       workflowRequestId: workflowRequestId,
@@ -120,7 +122,8 @@ class StudentLeaveService {
     final synced = await _syncStages(all);
     return synced.where((l) {
       final stage = l['currentStage'] as String? ?? '';
-      return _roleHandlesStage(role, stage) && l['status'] == 'PENDING';
+      final status = l['status'] as String? ?? '';
+      return _roleHandlesStage(role, stage) && (status == 'PENDING' || status == 'UNDER_REVIEW');
     }).toList();
   }
 
@@ -442,11 +445,55 @@ class StudentLeaveService {
       attendanceStatus: 'APPROVED_LEAVE',
       approvedBy: actorUserId,
       approvedAt: now,
-      notifications: notifications,
+      notifications: [
+        ...notifications,
+        ...await _dayTransportNotifications(leave),
+      ],
     );
     await _leaveRepo.save(updated);
     _emitLeaveApproved(updated);
     return updated;
+  }
+
+  Future<List<Map<String, dynamic>>> _dayTransportNotifications(StudentLeaveRequest leave) async {
+    final student = await _students.getStudent(leave.studentId);
+    if (student == null || !student.transportRequired) return const [];
+    final route = (student.assignedTransportRoute ?? student.route ?? '').trim();
+    final vehicle = (student.assignedTransportVehicle ?? '').trim();
+    final driver = (student.assignedTransportDriver ?? '').trim();
+    final pickup = (student.assignedTransportPickupPoint ?? student.pickupPoint ?? '').trim();
+    final routeSummary = [
+      if (route.isNotEmpty) route,
+      if (vehicle.isNotEmpty) vehicle,
+      if (pickup.isNotEmpty) 'Stop: $pickup',
+    ].join(' · ');
+    final contextSuffix = routeSummary.isEmpty ? '' : ' ($routeSummary)';
+    final dates = '${leave.departureDate} to ${leave.returnDate}';
+    return [
+      {
+        ..._notify(
+          'Approved day-scholar leave: ${leave.studentName}$contextSuffix — $dates',
+          'DRIVER',
+          leave.id,
+        ),
+        if (driver.isNotEmpty) 'driverName': driver,
+        if (vehicle.isNotEmpty) 'vehicle': vehicle,
+        if (route.isNotEmpty) 'route': route,
+        if (pickup.isNotEmpty) 'pickupPoint': pickup,
+      },
+      {
+        ..._notify(
+          'Day-scholar transport leave approved: ${leave.studentName}$contextSuffix'
+          '${driver.isNotEmpty ? " · Driver: $driver" : ""} — $dates',
+          'HEAD_DRIVER',
+          leave.id,
+        ),
+        if (driver.isNotEmpty) 'driverName': driver,
+        if (vehicle.isNotEmpty) 'vehicle': vehicle,
+        if (route.isNotEmpty) 'route': route,
+        if (pickup.isNotEmpty) 'pickupPoint': pickup,
+      },
+    ];
   }
 
   void _emitLeaveApproved(StudentLeaveRequest leave) {
@@ -539,6 +586,9 @@ class StudentLeaveService {
     } else {
       addStage('healthReview', 'School doctor');
     }
+    if (leave.leaveMode == 'BOARDING') {
+      addStage('boardingGuardianReview', 'Head matron');
+    }
     addStage('headmasterApproval', 'Headmaster');
     if (leave.leaveMode == 'BOARDING') {
       addStage('securityClearance', 'Security clearance');
@@ -553,6 +603,7 @@ class StudentLeaveService {
       'classTeacherReview',
       'academicMasterReview',
       'healthReview',
+      'boardingGuardianReview',
       'headmasterApproval',
       'securityClearance',
       'completed',
