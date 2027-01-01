@@ -30,14 +30,16 @@ class ErpCountryDropdownField extends StatelessWidget {
     super.key,
     required this.label,
     required this.value,
-    required this.flagEmoji,
+    this.isoCode,
+    this.isOther = false,
     required this.onTap,
     this.useOutlineBorder = false,
   });
 
   final String label;
   final String value;
-  final String flagEmoji;
+  final String? isoCode;
+  final bool isOther;
   final VoidCallback onTap;
   final bool useOutlineBorder;
 
@@ -50,10 +52,10 @@ class ErpCountryDropdownField extends StatelessWidget {
         decoration: InputDecoration(
           labelText: label,
           prefixIcon: Padding(
-            padding: const EdgeInsets.only(left: 12, right: 4),
+            padding: const EdgeInsets.only(left: 10, right: 6),
             child: Center(
               widthFactor: 1,
-              child: Text(flagEmoji, style: const TextStyle(fontSize: 22, height: 1)),
+              child: ErpCountrySymbol(isoCode: isoCode, isOther: isOther, compact: true),
             ),
           ),
           suffixIcon: const Icon(Icons.arrow_drop_down),
@@ -132,7 +134,7 @@ class _WorldCountryPickerDialogState extends State<_WorldCountryPickerDialog> {
                 itemBuilder: (context, index) {
                   if (widget.includeOther && index == _filtered.length) {
                     return ListTile(
-                      leading: const Text('🌐', style: TextStyle(fontSize: 22)),
+                      leading: const ErpCountrySymbol(isOther: true),
                       title: const Text('Other'),
                       onTap: () => Navigator.pop(context, nationalityOtherOption),
                     );
@@ -142,12 +144,8 @@ class _WorldCountryPickerDialogState extends State<_WorldCountryPickerDialog> {
                   return ListTile(
                     dense: true,
                     selected: isSelected,
-                    leading: Text(c.flagEmoji, style: const TextStyle(fontSize: 22)),
-                    title: ErpCountryFlagLabel(
-                      flagEmoji: c.flagEmoji,
-                      label: _label(c),
-                      spacing: 6,
-                    ),
+                    leading: ErpCountrySymbol(isoCode: c.iso),
+                    title: Text(_label(c), overflow: TextOverflow.ellipsis),
                     onTap: () => Navigator.pop(context, c),
                   );
                 },

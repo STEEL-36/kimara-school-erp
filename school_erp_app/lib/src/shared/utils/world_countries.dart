@@ -54,13 +54,19 @@ List<WorldCountry> searchWorldCountries(String query) {
   }).toList();
 }
 
-String nationalityFlagEmoji(String nationality) {
-  if (nationality == nationalityOtherOption) return otherCountryFlag;
+String? nationalityIsoCode(String nationality) {
+  if (nationality == nationalityOtherOption) return null;
   final byName = worldCountryByName(nationality);
-  if (byName != null) return byName.flagEmoji;
+  if (byName != null) return byName.iso.toUpperCase();
   final byDemonym = worldCountryByDemonym(nationality);
-  if (byDemonym != null) return byDemonym.flagEmoji;
-  return '🏳️';
+  if (byDemonym != null) return byDemonym.iso.toUpperCase();
+  return null;
+}
+
+String nationalityFlagEmoji(String nationality) {
+  final iso = nationalityIsoCode(nationality);
+  if (iso == null) return otherCountryFlag;
+  return countryIsoSymbol(iso);
 }
 
 String resolveNationality(String selected, String otherText) {

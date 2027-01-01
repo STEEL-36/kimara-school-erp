@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:school_erp_app/src/core/l10n/l10n_extensions.dart';
 import 'package:school_erp_app/src/shared/utils/phone_country_codes.dart';
 import 'package:school_erp_app/src/shared/utils/world_countries.dart';
+import 'package:school_erp_app/src/shared/widgets/erp_country_flag_label.dart';
 import 'package:school_erp_app/src/shared/widgets/erp_world_country_picker_dialog.dart';
 
 /// Phone input with country dial-code prefix. [controller] stores the full E.164 value.
@@ -76,7 +77,7 @@ class _ErpPhoneFieldState extends State<ErpPhoneField> {
           child: ErpCountryDropdownField(
             label: context.l10n.countryCode,
             value: '${_country.dialCode} ${_country.name}',
-            flagEmoji: _country.flagEmoji,
+            isoCode: _country.iso,
             useOutlineBorder: widget.useOutlineBorder,
             onTap: _openCountryPicker,
           ),
@@ -90,7 +91,14 @@ class _ErpPhoneFieldState extends State<ErpPhoneField> {
             decoration: InputDecoration(
               labelText: widget.label,
               hintText: context.l10n.phoneHint,
-              prefixText: '${_country.flagEmoji} ${_country.dialCode} ',
+              prefixIcon: Padding(
+                padding: const EdgeInsets.only(left: 10, right: 6),
+                child: Center(
+                  widthFactor: 1,
+                  child: ErpCountrySymbol(isoCode: _country.iso, compact: true),
+                ),
+              ),
+              prefixText: '${_country.dialCode} ',
               border: widget.useOutlineBorder ? const OutlineInputBorder() : null,
             ),
             validator: widget.validator == null ? null : (_) => widget.validator!(widget.controller.text),
