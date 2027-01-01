@@ -35,6 +35,11 @@ class EnterpriseSuiteService {
   final List<Map<String, dynamic>> _assets = [];
   final List<Map<String, dynamic>> _glEntries = [];
   int _seq = 0;
+  Future<void> Function(String schoolId, String isoDate)? _assertOpenPeriod;
+
+  void bindFiscalPeriodGuard(Future<void> Function(String schoolId, String isoDate)? guard) {
+    _assertOpenPeriod = guard;
+  }
 
   String _nextId(String prefix) => '$prefix-${DateTime.now().microsecondsSinceEpoch}-${++_seq}';
 
@@ -1704,6 +1709,10 @@ class EnterpriseSuiteService {
   }
 
   Future<Map<String, dynamic>> postGlJournalEntry(String schoolId, String actorId, Map<String, dynamic> body) async {
+    final entryDate = '${body['entryDate'] ?? DateTime.now().toUtc().toIso8601String().substring(0, 10)}'.trim();
+    if (_assertOpenPeriod != null) {
+      await _assertOpenPeriod!(schoolId, entryDate);
+    }
     final lines = (body['lines'] as List<dynamic>? ?? const [])
         .whereType<Map<dynamic, dynamic>>()
         .map((l) => Map<String, dynamic>.from(l))

@@ -45,10 +45,13 @@ class EnterpriseCompleteRoutes {
         path.startsWith('/api/v1/parents/consents') ||
         path.startsWith('/api/v1/accounting/budgets') ||
         path.startsWith('/api/v1/accounting/statements') ||
+        path.startsWith('/api/v1/accounting/consolidated') ||
+        path.startsWith('/api/v1/accounting/periods') ||
         path.startsWith('/api/v1/accounting/assets/depreciate') ||
         path.startsWith('/api/v1/accounting/bank-reconcile') ||
         path.startsWith('/api/v1/accounting/petty-cash') ||
         path.startsWith('/api/v1/accounting/statutory-returns') ||
+        path.startsWith('/api/v1/accounting/statutory-eft') ||
         path.startsWith('/api/v1/hr/staff-leave') ||
         path.startsWith('/api/v1/student-portal/') ||
         path.startsWith('/api/v1/reports/custom');
@@ -405,6 +408,66 @@ class EnterpriseCompleteRoutes {
         writeJson(request.response, HttpStatus.ok, await service.computeFinancialStatements(schoolId));
         return true;
       }
+      if (path == '/api/v1/accounting/consolidated' && method == 'GET') {
+        if (!rbac.canViewAccountingReports(role) && role != ErpRole.superAdmin && role != ErpRole.institutionDirector) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Executive or Chief Accountant role required'});
+          return true;
+        }
+        final idsParam = request.uri.queryParameters['schoolIds'] ?? '';
+        final ids = idsParam.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
+        writeJson(
+          request.response,
+          HttpStatus.ok,
+          await service.computeConsolidatedStatements(schoolIds: ids.isEmpty ? [schoolId] : ids),
+        );
+        return true;
+      }
+      if (path == '/api/v1/accounting/periods' && method == 'GET') {
+        if (!rbac.canViewAccountingReports(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/Leadership role required'});
+          return true;
+        }
+        writeJson(request.response, HttpStatus.ok, {'items': await service.listFiscalPeriods(schoolId)});
+        return true;
+      }
+      if (path == '/api/v1/accounting/periods/close' && method == 'POST') {
+        if (!rbac.canManageAccountingLedgerAndReconciliation(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant role required to lock periods'});
+          return true;
+        }
+        final data = await _readBody(request);
+        writeJson(
+          request.response,
+          HttpStatus.ok,
+          await service.closeFiscalPeriod(
+            schoolId,
+            actorId,
+            periodKey: '${data['periodKey'] ?? ''}',
+            startDate: '${data['startDate'] ?? ''}',
+            endDate: '${data['endDate'] ?? ''}',
+            notes: data['notes']?.toString(),
+          ),
+        );
+        return true;
+      }
+      if (path == '/api/v1/accounting/periods/reopen' && method == 'POST') {
+        if (!rbac.canManageAccountingLedgerAndReconciliation(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant role required to reopen periods'});
+          return true;
+        }
+        final data = await _readBody(request);
+        writeJson(
+          request.response,
+          HttpStatus.ok,
+          await service.reopenFiscalPeriod(
+            schoolId,
+            actorId,
+            periodKey: '${data['periodKey'] ?? ''}',
+            reason: data['reason']?.toString(),
+          ),
+        );
+        return true;
+      }
       if (path == '/api/v1/accounting/assets/depreciate' && method == 'POST') {
         if (!rbac.canManageAccountingLedgerAndReconciliation(role)) {
           writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant role required'});
@@ -507,6 +570,20 @@ class EnterpriseCompleteRoutes {
         }
         final fmt = request.uri.queryParameters['format'] ?? 'json';
         writeJson(request.response, HttpStatus.ok, await service.statutoryTaxReturn(schoolId, format: fmt));
+        return true;
+      }
+      if (path == '/api/v1/accounting/statutory-eft' && method == 'GET') {
+        if (!rbac.canProcessPayroll(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/HR payroll role required'});
+          return true;
+        }
+        final fmt = request.uri.queryParameters['format'] ?? 'json';
+        final period = request.uri.queryParameters['period'] ?? DateTime.now().toIso8601String().substring(0, 7);
+        writeJson(
+          request.response,
+          HttpStatus.ok,
+          await service.statutoryBankEftSchedule(schoolId, periodLabel: period, format: fmt),
+        );
         return true;
       }
 

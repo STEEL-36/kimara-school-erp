@@ -525,6 +525,7 @@ class AuthEndpoint {
     final accessExpiry = DateTime.fromMillisecondsSinceEpoch(claims.expiresAtEpoch * 1000);
     final refreshExpiry = DateTime.now().add(const Duration(days: 14));
     final extraModuleAccess = await _extraModuleAccessFor(user.id);
+    final mfaPolicy = await mfa.policyStatus(userId: user.id, roleCodes: user.roleCodes);
     return {
       'accessToken': accessToken ?? jwtService.signClaims(claims),
       'refreshToken': refreshToken ??
@@ -551,6 +552,7 @@ class AuthEndpoint {
       'schoolIds': claims.schoolIds,
       'activeRole': claims.activeRole,
       'mustChangePassword': user.mustChangePassword,
+      'mfaPolicy': mfaPolicy,
       if (extraModuleAccess.isNotEmpty) 'extraModuleAccess': extraModuleAccess,
     };
   }

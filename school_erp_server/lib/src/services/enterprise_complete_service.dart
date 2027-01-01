@@ -36,8 +36,18 @@ class EnterpriseCompleteService {
   final List<Map<String, dynamic>> _budgets = [];
   final List<Map<String, dynamic>> _pettyCashVouchers = [];
   final List<Map<String, dynamic>> _bankReconciliations = [];
+  final List<Map<String, dynamic>> _fiscalPeriods = [];
+  final List<Map<String, dynamic>> _inMemoryGlEntries = [];
   final List<Map<String, dynamic>> _staffLeaves = [];
+  List<Map<String, dynamic>> Function(String schoolId)? _hrEmployeeProvider;
   int _seq = 0;
+
+  void bindHrEmployeeProvider(List<Map<String, dynamic>> Function(String schoolId)? provider) {
+    _hrEmployeeProvider = provider;
+  }
+
+  /// Registers GL entries when running in memory mode (tests / non-DB environments).
+  void recordInMemoryGlEntry(Map<String, dynamic> entry) => _inMemoryGlEntries.add(entry);
 
   String _nextId(String prefix) => '$prefix-${DateTime.now().microsecondsSinceEpoch}-${++_seq}';
   double _d(dynamic v, [double fb = 0]) =>
@@ -1279,6 +1289,27 @@ class EnterpriseCompleteService {
     var totalEquity = 0.0;
     var totalRevenue = 0.0;
     var totalExpenses = 0.0;
+    var operatingCashIn = 0.0;
+    var operatingCashOut = 0.0;
+    var investingCashFlow = 0.0;
+    var financingCashFlow = 0.0;
+
+    if (entries.isEmpty && _db == null) {
+      entries.addAll(_inMemoryGlEntries.where((g) => g['schoolId'] == schoolId));
+      totalDebits = entries.fold<double>(0, (s, e) => s + _d(e['totalDebit']));
+      totalCredits = entries.fold<double>(0, (s, e) => s + _d(e['totalCredit']));
+      for (final entry in entries) {
+        final lines = entry['lines'] is List ? (entry['lines'] as List) : const [];
+        for (final raw in lines.whereType<Map>()) {
+          final code = '${raw['accountCode'] ?? '1000'}'.trim();
+          final d = _d(raw['debit']);
+          final c = _d(raw['credit']);
+          final prev = accountBalances[code] ?? (debit: 0.0, credit: 0.0);
+          accountBalances[code] = (debit: prev.debit + d, credit: prev.credit + c);
+        }
+      }
+    }
+
     for (final e in accountBalances.entries) {
       final code = e.key;
       final netDebit = e.value.debit - e.value.credit;
@@ -1295,6 +1326,40 @@ class EnterpriseCompleteService {
         totalExpenses += netDebit;
       }
     }
+
+    for (final entry in entries) {
+      final lines = entry['lines'] is List ? (entry['lines'] as List) : const [];
+      var hasCashIn = false;
+      var hasCashOut = false;
+      var cashDelta = 0.0;
+      var counterpartPrefix = '';
+      for (final raw in lines.whereType<Map>()) {
+        final code = '${raw['accountCode'] ?? ''}'.trim();
+        final d = _d(raw['debit']);
+        final c = _d(raw['credit']);
+        if (code.startsWith('10') || code.startsWith('11')) {
+          cashDelta += d - c;
+          if (d > 0) hasCashIn = true;
+          if (c > 0) hasCashOut = true;
+        } else if (counterpartPrefix.isEmpty && code.isNotEmpty) {
+          counterpartPrefix = code.substring(0, 1);
+        }
+      }
+      if (cashDelta == 0) continue;
+      if (counterpartPrefix == '1') {
+        investingCashFlow += cashDelta;
+      } else if (counterpartPrefix == '3') {
+        financingCashFlow += cashDelta;
+      } else {
+        if (hasCashIn && cashDelta > 0) operatingCashIn += cashDelta;
+        if (hasCashOut && cashDelta < 0) operatingCashOut += cashDelta.abs();
+      }
+    }
+    if (operatingCashIn == 0 && operatingCashOut == 0 && (totalRevenue > 0 || totalExpenses > 0)) {
+      operatingCashIn = totalRevenue;
+      operatingCashOut = totalExpenses;
+    }
+    final netOperating = operatingCashIn - operatingCashOut;
 
     final budgetVariance = budgets.map((b) {
       final code = '${b['accountCode'] ?? '5000'}';
@@ -1326,8 +1391,164 @@ class EnterpriseCompleteService {
         'liabilitiesTzs': totalLiabilities,
         'equityPlusSurplusTzs': totalEquity + (totalRevenue - totalExpenses),
       },
+      'cashFlowStatement': {
+        'operatingInflowsTzs': operatingCashIn,
+        'operatingOutflowsTzs': operatingCashOut,
+        'netOperatingCashFlowTzs': netOperating,
+        'investingCashFlowTzs': investingCashFlow,
+        'financingCashFlowTzs': financingCashFlow,
+        'netCashChangeTzs': netOperating + investingCashFlow + financingCashFlow,
+      },
       'budgetVsActual': budgetVariance,
     };
+  }
+
+  Future<Map<String, dynamic>> computeConsolidatedStatements({required List<String> schoolIds}) async {
+    final ids = schoolIds.toSet().where((s) => s.isNotEmpty).toList()..sort();
+    final perSchool = <Map<String, dynamic>>[];
+    var rev = 0.0;
+    var exp = 0.0;
+    var assets = 0.0;
+    var liabilities = 0.0;
+    var netCash = 0.0;
+    for (final sid in ids) {
+      final st = await computeFinancialStatements(sid);
+      perSchool.add(st);
+      final inc = st['incomeStatement'] as Map<String, dynamic>;
+      final bs = st['balanceSheet'] as Map<String, dynamic>;
+      final cf = st['cashFlowStatement'] as Map<String, dynamic>;
+      rev += _d(inc['revenueTzs']);
+      exp += _d(inc['expensesTzs']);
+      assets += _d(bs['assetsTzs']);
+      liabilities += _d(bs['liabilitiesTzs']);
+      netCash += _d(cf['netCashChangeTzs']);
+    }
+    return {
+      'schoolIds': ids,
+      'generatedAt': DateTime.now().toUtc().toIso8601String(),
+      'consolidated': {
+        'revenueTzs': rev,
+        'expensesTzs': exp,
+        'netSurplusTzs': rev - exp,
+        'assetsTzs': assets,
+        'liabilitiesTzs': liabilities,
+        'netCashChangeTzs': netCash,
+      },
+      'schools': perSchool,
+    };
+  }
+
+  Future<List<Map<String, dynamic>>> listFiscalPeriods(String schoolId) async {
+    if (_db != null) {
+      final res = await _db.execute(
+        'SELECT * FROM finance_fiscal_periods WHERE school_id = :schoolId ORDER BY start_date DESC',
+        {'schoolId': schoolId},
+      );
+      return res.rows.map((r) => _normalize(r.assoc())).toList();
+    }
+    return _fiscalPeriods.where((p) => p['schoolId'] == schoolId).toList();
+  }
+
+  Future<Map<String, dynamic>> closeFiscalPeriod(
+    String schoolId,
+    String actorId, {
+    required String periodKey,
+    required String startDate,
+    required String endDate,
+    String? notes,
+  }) async {
+    final key = periodKey.trim();
+    final start = startDate.trim();
+    final end = endDate.trim();
+    if (key.isEmpty || start.isEmpty || end.isEmpty) {
+      throw ArgumentError('periodKey, startDate, and endDate are required');
+    }
+    final record = {
+      'id': _nextId('fp'),
+      'schoolId': schoolId,
+      'periodKey': key,
+      'startDate': start,
+      'endDate': end,
+      'status': 'LOCKED',
+      'lockedBy': actorId,
+      'lockedAt': DateTime.now().toUtc().toIso8601String(),
+      'notes': notes ?? '',
+    };
+    if (_db != null) {
+      await _db.execute(
+        '''
+        INSERT INTO finance_fiscal_periods (id, school_id, period_key, start_date, end_date, status, locked_by, locked_at, notes)
+        VALUES (:id, :schoolId, :key, :start, :end, 'LOCKED', :actor, NOW(), :notes)
+        ON DUPLICATE KEY UPDATE
+          start_date = VALUES(start_date),
+          end_date = VALUES(end_date),
+          status = 'LOCKED',
+          locked_by = VALUES(locked_by),
+          locked_at = NOW(),
+          notes = VALUES(notes)
+        ''',
+        {
+          'id': record['id'],
+          'schoolId': schoolId,
+          'key': key,
+          'start': start,
+          'end': end,
+          'actor': actorId,
+          'notes': record['notes'],
+        },
+      );
+    } else {
+      _fiscalPeriods.removeWhere((p) => p['schoolId'] == schoolId && p['periodKey'] == key);
+      _fiscalPeriods.add(record);
+    }
+    return record;
+  }
+
+  Future<Map<String, dynamic>> reopenFiscalPeriod(
+    String schoolId,
+    String actorId, {
+    required String periodKey,
+    String? reason,
+  }) async {
+    final key = periodKey.trim();
+    if (key.isEmpty) throw ArgumentError('periodKey is required');
+    if (_db != null) {
+      await _db.execute(
+        '''
+        UPDATE finance_fiscal_periods
+        SET status = 'OPEN', reopened_by = :actor, reopened_at = NOW(), notes = COALESCE(:reason, notes)
+        WHERE school_id = :schoolId AND period_key = :key
+        ''',
+        {'schoolId': schoolId, 'key': key, 'actor': actorId, 'reason': reason},
+      );
+      final updated = (await listFiscalPeriods(schoolId)).where((p) => p['periodKey'] == key).firstOrNull;
+      if (updated == null) throw StateError('Fiscal period not found: $key');
+      return updated;
+    }
+    final idx = _fiscalPeriods.indexWhere((p) => p['schoolId'] == schoolId && p['periodKey'] == key);
+    if (idx < 0) throw StateError('Fiscal period not found: $key');
+    final next = {
+      ..._fiscalPeriods[idx],
+      'status': 'OPEN',
+      'reopenedBy': actorId,
+      'reopenedAt': DateTime.now().toUtc().toIso8601String(),
+      if (reason != null) 'notes': reason,
+    };
+    _fiscalPeriods[idx] = next;
+    return next;
+  }
+
+  Future<void> assertDateInOpenPeriod(String schoolId, String isoDate) async {
+    final day = isoDate.trim().length >= 10 ? isoDate.trim().substring(0, 10) : DateTime.now().toUtc().toIso8601String().substring(0, 10);
+    final periods = await listFiscalPeriods(schoolId);
+    for (final p in periods) {
+      if ('${p['status']}'.toUpperCase() != 'LOCKED') continue;
+      final start = '${p['startDate'] ?? ''}';
+      final end = '${p['endDate'] ?? ''}';
+      if (start.isNotEmpty && end.isNotEmpty && day.compareTo(start) >= 0 && day.compareTo(end) <= 0) {
+        throw StateError('Fiscal period ${p['periodKey']} ($start to $end) is LOCKED');
+      }
+    }
   }
 
   Future<Map<String, dynamic>> runMonthlyAssetDepreciation(String schoolId, String actorId) async {
@@ -1626,6 +1847,7 @@ class EnterpriseCompleteService {
     if (voucher['status'] != 'APPROVED') {
       throw StateError('Petty cash disbursement blocked: voucher must be APPROVED first (${voucher['status']})');
     }
+    await assertDateInOpenPeriod(schoolId, DateTime.now().toUtc().toIso8601String().substring(0, 10));
     final ref = (receiptReference ?? '').trim().isNotEmpty
         ? receiptReference!.trim()
         : 'PC-DISB-${voucher['voucherNumber'] ?? voucherId}';
@@ -1722,6 +1944,97 @@ class EnterpriseCompleteService {
       );
     }
     return {'schoolId': schoolId, 'items': rows};
+  }
+
+  Future<Map<String, dynamic>> statutoryBankEftSchedule(
+    String schoolId, {
+    required String periodLabel,
+    String format = 'json',
+  }) async {
+    final rows = <Map<String, dynamic>>[];
+    if (_db != null) {
+      final res = await _db.execute(
+        '''
+        SELECT employee_number, CONCAT_WS(' ', first_name, middle_name, last_name) AS full_name,
+               basic_salary, tin_number, nssf_number, profile_json
+        FROM hr_employees
+        WHERE school_id = :schoolId AND status = 'ACTIVE'
+        ORDER BY employee_number ASC
+        ''',
+        {'schoolId': schoolId},
+      );
+      for (final r in res.rows) {
+        final m = r.assoc();
+        final gross = _d(m['basic_salary']);
+        final profile = m['profile_json'] is String && (m['profile_json'] as String).isNotEmpty
+            ? (jsonDecode(m['profile_json'] as String) as Map<String, dynamic>)
+            : <String, dynamic>{};
+        final bank = profile['payrollInfo'] is Map
+            ? Map<String, dynamic>.from(profile['payrollInfo'] as Map)
+            : const <String, dynamic>{};
+        final nssfEmp = double.parse((gross * 0.10).toStringAsFixed(2));
+        final taxable = gross - nssfEmp;
+        final paye = _payeTzs(taxable);
+        final netPay = double.parse((gross - nssfEmp - paye).clamp(0, gross).toStringAsFixed(2));
+        rows.add({
+          'periodLabel': periodLabel,
+          'employeeNumber': m['employee_number'] ?? '',
+          'fullName': m['full_name'] ?? '',
+          'bankName': '${bank['bankName'] ?? ''}',
+          'bankAccountName': '${bank['accountName'] ?? m['full_name'] ?? ''}',
+          'bankAccountNumber': '${bank['accountNumber'] ?? ''}',
+          'grossSalaryTzs': gross,
+          'nssfEmployeeTzs': nssfEmp,
+          'payeTzs': paye,
+          'netPayTzs': netPay,
+        });
+      }
+    } else if (_hrEmployeeProvider != null) {
+      for (final m in _hrEmployeeProvider!(schoolId)) {
+        final gross = _d(m['basicSalary']);
+        final profile = m['profile'] is Map ? Map<String, dynamic>.from(m['profile'] as Map) : const <String, dynamic>{};
+        final bank = profile['payrollInfo'] is Map
+            ? Map<String, dynamic>.from(profile['payrollInfo'] as Map)
+            : const <String, dynamic>{};
+        final nssfEmp = double.parse((gross * 0.10).toStringAsFixed(2));
+        final paye = _payeTzs(gross - nssfEmp);
+        final netPay = double.parse((gross - nssfEmp - paye).clamp(0, gross).toStringAsFixed(2));
+        rows.add({
+          'periodLabel': periodLabel,
+          'employeeNumber': '${m['employeeNumber'] ?? ''}',
+          'fullName': '${m['fullName'] ?? ''}',
+          'bankName': '${bank['bankName'] ?? ''}',
+          'bankAccountName': '${bank['accountName'] ?? m['fullName'] ?? ''}',
+          'bankAccountNumber': '${bank['accountNumber'] ?? ''}',
+          'grossSalaryTzs': gross,
+          'nssfEmployeeTzs': nssfEmp,
+          'payeTzs': paye,
+          'netPayTzs': netPay,
+        });
+      }
+    }
+    if (format == 'csv' || format == 'excel') {
+      return _export.executiveReport(
+        title: 'Payroll Bank EFT Schedule ($periodLabel)',
+        rows: rows,
+        format: format == 'excel' ? 'excel' : 'csv',
+      );
+    }
+    final totalNet = rows.fold<double>(0, (s, r) => s + _d(r['netPayTzs']));
+    return {'schoolId': schoolId, 'periodLabel': periodLabel, 'totalNetPayTzs': totalNet, 'items': rows};
+  }
+
+  static double _payeTzs(double taxable) {
+    final paye = taxable <= 270000
+        ? 0.0
+        : taxable <= 520000
+            ? (taxable - 270000) * 0.08
+            : taxable <= 760000
+                ? 20000 + (taxable - 520000) * 0.20
+                : taxable <= 1000000
+                    ? 68000 + (taxable - 760000) * 0.25
+                    : 128000 + (taxable - 1000000) * 0.30;
+    return double.parse(paye.toStringAsFixed(2));
   }
 
   // ── 9. Staff Self-Service Leave & Student Portal Dashboard ─────────────────

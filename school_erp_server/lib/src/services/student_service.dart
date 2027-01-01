@@ -2,6 +2,7 @@ import 'package:school_erp_server/src/models/institution.dart';
 import 'package:school_erp_server/src/models/school_structure.dart';
 import 'package:school_erp_server/src/models/student_document.dart';
 import 'package:school_erp_server/src/repositories/school_config_repository.dart';
+import 'package:school_erp_server/src/services/object_storage_service.dart';
 import 'package:school_erp_server/src/services/school_structure_catalog.dart';
 import 'package:school_erp_server/src/utils/tanzanian_nida.dart';
 import 'package:school_erp_server/src/models/student_registration.dart';
@@ -26,10 +27,12 @@ class StudentService {
   ParentProvisioningService? _parentProvisioning;
   SchoolBrandingService? _brandingService;
   SchoolConfigRepository? _schoolConfig;
+  ObjectStorageService? _objectStorage;
 
   void bindParentProvisioning(ParentProvisioningService service) => _parentProvisioning = service;
   void bindBrandingService(SchoolBrandingService service) => _brandingService = service;
   void bindSchoolConfig(SchoolConfigRepository service) => _schoolConfig = service;
+  void bindObjectStorage(ObjectStorageService service) => _objectStorage = service;
 
   Future<List<StudentSummary>> listStudents({String? schoolId}) =>
       _repository.listStudents(schoolId: schoolId);
@@ -368,25 +371,43 @@ class StudentService {
 
   Future<Map<String, dynamic>> uploadDocument(Map<String, dynamic> body) async {
     final content = body['fileContent'] as String?;
+    final fileName = body['fileName'] as String? ?? 'document';
+    final schoolId = body['schoolId'] as String? ?? '';
+    final studentId = body['studentId'] as String? ?? '';
+    final documentType = body['documentType'] as String? ?? 'OTHER';
     if (content != null && content.length > 7 * 1024 * 1024) {
       throw StateError('File too large (max 5 MB)');
     }
+    StoredObjectMetadata? storedMeta;
+    if (content != null && content.trim().isNotEmpty && _objectStorage != null) {
+      storedMeta = await _objectStorage!.storeDocument(
+        schoolId: schoolId.isEmpty ? 'default' : schoolId,
+        objectKey: 'students/$studentId/${DateTime.now().millisecondsSinceEpoch}_$fileName',
+        base64Content: content,
+        fileName: fileName,
+        mimeType: body['mimeType'] as String?,
+      );
+    }
+    final resolvedUrl = storedMeta != null && storedMeta.provider != 'INLINE'
+        ? '${storedMeta.provider.toLowerCase()}://${storedMeta.objectKey}'
+        : (body['fileUrl'] as String? ?? '');
     final doc = StudentDocument(
       id: body['id'] as String? ?? 'sdoc-${DateTime.now().millisecondsSinceEpoch}',
-      schoolId: body['schoolId'] as String? ?? '',
-      studentId: body['studentId'] as String? ?? '',
-      documentType: body['documentType'] as String? ?? 'OTHER',
-      fileName: body['fileName'] as String? ?? 'document',
-      fileUrl: body['fileUrl'] as String? ?? '',
+      schoolId: schoolId,
+      studentId: studentId,
+      documentType: documentType,
+      fileName: fileName,
+      fileUrl: resolvedUrl,
       version: int.tryParse('${body['version']}') ?? 1,
       uploadedAt: DateTime.now().toUtc().toIso8601String(),
-      mimeType: body['mimeType'] as String?,
-      fileContent: body['fileContent'] as String?,
+      mimeType: storedMeta?.contentType ?? body['mimeType'] as String?,
+      fileContent: storedMeta != null && storedMeta.provider != 'INLINE' ? null : content,
     );
     final saved = await _repository.saveDocument(doc);
     await _syncRegistrationFileName(saved);
     final json = saved.toJson();
     json.remove('fileContent');
+    if (storedMeta != null) json['storage'] = storedMeta.toJson();
     return json;
   }
 

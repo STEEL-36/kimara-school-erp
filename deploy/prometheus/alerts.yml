@@ -32,3 +32,19 @@ groups:
           severity: warning
         annotations:
           summary: "Spike in failed login attempts (possible brute-force)"
+
+      - alert: SchoolErpAuthRateLimitedSpike
+        expr: increase(erp_http_requests_total{status="429"}[5m]) > 50
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High volume of rate-limited (429) responses"
+
+      - alert: SchoolErpDatabaseUnhealthy
+        expr: up{job="school_erp_server"} == 1 and increase(erp_http_errors_total{path=~"/health/ready"}[5m]) > 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Readiness probe reported MySQL or Redis degradation"

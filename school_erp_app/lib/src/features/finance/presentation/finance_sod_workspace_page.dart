@@ -701,12 +701,28 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
                   label: const Text('Fee Waivers & Structures'),
                 ),
               ],
-              if (_flag('canProcessPayroll'))
+              if (_flag('canProcessPayroll')) ...[
                 OutlinedButton.icon(
                   onPressed: () => context.push('/hr/payroll'),
                   icon: const Icon(Icons.payments_outlined),
                   label: const Text('Payroll & Statutory Returns'),
                 ),
+                OutlinedButton.icon(
+                  onPressed: () => _openThreeFieldDialog(
+                    title: 'Close & Lock Fiscal Period',
+                    label1: 'Period Key (e.g. 2026-06)',
+                    label2: 'Start Date (YYYY-MM-DD)',
+                    label3: 'End Date (YYYY-MM-DD)',
+                    onSave: (key, start, end) => _postAction(
+                      '/api/v1/accounting/periods/close',
+                      {'periodKey': key, 'startDate': start, 'endDate': end},
+                      'Fiscal period locked against backdated postings',
+                    ),
+                  ),
+                  icon: const Icon(Icons.lock_clock_outlined),
+                  label: const Text('Lock Fiscal Period'),
+                ),
+              ],
             ],
           ),
           if (voidRequests.isNotEmpty) ...[

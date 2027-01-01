@@ -59,4 +59,44 @@ void main() {
     expect(synced.remaining, 0);
     expect(sentPaths, ['POST /api/v1/attendance/mark']);
   });
+
+  test('OfflineSyncService captures 409 conflicts and resolves via keep-local or discard', () async {
+    SharedPreferences.setMockInitialValues({});
+    var returnConflict = true;
+
+    final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8888'));
+    dio.httpClientAdapter = _FakeAdapter((options) async {
+      if (returnConflict) {
+        return ResponseBody.fromString('{"error":"Newer server version"}', 409, headers: {
+          Headers.contentTypeHeader: [Headers.jsonContentType],
+        });
+      }
+      return ResponseBody.fromString('{"ok":true}', 200);
+    });
+
+    final sync = OfflineSyncService(
+      prefsLoader: SharedPreferences.getInstance,
+      dioReader: () => dio,
+    );
+
+    await sync.enqueue(method: 'PUT', path: '/api/v1/students/std-1', data: {'firstName': 'Asha'});
+    final res = await sync.syncPending();
+    expect(res.flushed, 0);
+    expect(res.remaining, 0);
+
+    final conflicts = await sync.listConflicts();
+    expect(conflicts, hasLength(1));
+    expect(conflicts.single.statusCode, 409);
+
+    // Keep local re-enqueues with forceOverwrite flag and clears conflict list.
+    await sync.resolveConflictKeepLocal(conflicts.single.mutation.id);
+    expect(await sync.listConflicts(), isEmpty);
+    final pending = await sync.listPending();
+    expect(pending, hasLength(1));
+    expect((pending.single.data as Map)['forceOverwrite'], isTrue);
+
+    returnConflict = false;
+    final retried = await sync.syncPending();
+    expect(retried.flushed, 1);
+  });
 }

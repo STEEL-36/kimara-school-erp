@@ -3,10 +3,41 @@ import 'package:school_erp_server/src/auth/totp_util.dart';
 
 /// MFA enrollment/verification (persistent when [repository] is provided).
 class MfaService {
-  MfaService({MysqlMfaRepository? repository}) : _repository = repository;
+  MfaService({
+    MysqlMfaRepository? repository,
+    bool enforcePrivilegedMfa = false,
+  })  : _repository = repository,
+        _enforcePrivilegedMfa = enforcePrivilegedMfa;
+
+  static const privilegedRoles = {
+    'superAdmin',
+    'chiefAccountant',
+    'administration',
+    'headmaster',
+  };
 
   final MysqlMfaRepository? _repository;
+  final bool _enforcePrivilegedMfa;
   final Map<String, _MfaEnrollment> _memory = {};
+
+  bool isPolicyRequiredForRoles(Iterable<String> roleCodes) =>
+      roleCodes.any(privilegedRoles.contains);
+
+  Future<Map<String, dynamic>> policyStatus({
+    required String userId,
+    required Iterable<String> roleCodes,
+  }) async {
+    final policyRole = isPolicyRequiredForRoles(roleCodes);
+    final enrollment = await _load(userId);
+    final enabled = enrollment?.verified == true;
+    return {
+      'userId': userId,
+      'mfaEnabled': enabled,
+      'mfaPolicyRequired': policyRole,
+      'enforcePrivilegedMfa': _enforcePrivilegedMfa && policyRole,
+      'mfaEnrollmentRecommended': policyRole && !enabled,
+    };
+  }
 
   Future<Map<String, dynamic>> status(String userId) async {
     final enrollment = await _load(userId);

@@ -88,7 +88,7 @@ class _ParentLeavePageState extends ConsumerState<ParentLeavePage> {
     final l10n = context.l10n;
     final leaveAsync = ref.watch(parentLeaveListProvider);
     return ErpPageScaffold(
-      scrollBody: false,
+      scrollBody: true,
       title: l10n.parentModLeaveTitle,
       subtitle: l10n.parentModLeaveSubtitle,
       showBack: true,
@@ -141,31 +141,33 @@ class _ParentLeavePageState extends ConsumerState<ParentLeavePage> {
             ),
           ),
           const SizedBox(height: AppSpacing.lg),
-          Expanded(
-            child: leaveAsync.when(
-              loading: () => const ErpListSkeleton(),
-              error: (e, _) => ErpEmptyState(title: l10n.error, error: e),
-              data: (items) => ListView.separated(
-                itemCount: items.length,
-                separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.sm),
-                itemBuilder: (_, i) {
-                  final item = items[i];
-                  final from = '${item['departureDate'] ?? item['startDate'] ?? ''}';
-                  final to = '${item['returnDate'] ?? item['endDate'] ?? ''}';
-                  final stage = '${item['currentStage'] ?? ''}';
-                  final gatePass = '${item['gatePassNumber'] ?? ''}';
-                  final extra = [
-                    if (stage.isNotEmpty) 'Stage: $stage',
-                    if (gatePass.isNotEmpty) 'Gate pass: $gatePass',
-                  ].join(' · ');
-                  return EnterpriseTimelineCard(
-                    title: '${_leaveReasons[item['reason']] ?? item['reason'] ?? l10n.parentModLeaveTitle}',
-                    subtitle: '${l10n.parentDateRange(from, to)}${extra.isEmpty ? '' : '\n$extra'}',
-                    status: item['status']?.toString(),
-                    leading: const Icon(Icons.event_busy_outlined),
-                  );
-                },
-              ),
+          leaveAsync.when(
+            loading: () => const ErpListSkeleton(),
+            error: (e, _) => ErpEmptyState(title: l10n.error, error: e),
+            data: (items) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (var i = 0; i < items.length; i++) ...[
+                  if (i > 0) const SizedBox(height: AppSpacing.sm),
+                  () {
+                    final item = items[i];
+                    final from = '${item['departureDate'] ?? item['startDate'] ?? ''}';
+                    final to = '${item['returnDate'] ?? item['endDate'] ?? ''}';
+                    final stage = '${item['currentStage'] ?? ''}';
+                    final gatePass = '${item['gatePassNumber'] ?? ''}';
+                    final extra = [
+                      if (stage.isNotEmpty) 'Stage: $stage',
+                      if (gatePass.isNotEmpty) 'Gate pass: $gatePass',
+                    ].join(' · ');
+                    return EnterpriseTimelineCard(
+                      title: '${_leaveReasons[item['reason']] ?? item['reason'] ?? l10n.parentModLeaveTitle}',
+                      subtitle: '${l10n.parentDateRange(from, to)}${extra.isEmpty ? '' : '\n$extra'}',
+                      status: item['status']?.toString(),
+                      leading: const Icon(Icons.event_busy_outlined),
+                    );
+                  }(),
+                ],
+              ],
             ),
           ),
         ],

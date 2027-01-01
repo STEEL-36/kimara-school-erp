@@ -131,6 +131,8 @@ import 'package:school_erp_server/src/http/system_owner_routes.dart';
 import 'package:school_erp_server/src/http/school_context_routes.dart';
 import 'package:school_erp_server/src/http/white_label_routes.dart';
 import 'package:school_erp_server/src/services/school_context_service.dart';
+import 'package:school_erp_server/src/security/pii_cipher.dart';
+import 'package:school_erp_server/src/services/object_storage_service.dart';
 import 'package:school_erp_server/src/services/school_branding_service.dart';
 import 'package:school_erp_server/src/services/white_label_service.dart';
 import 'package:school_erp_server/src/repositories/school_config_repository.dart';
@@ -818,6 +820,12 @@ class SchoolErpServer {
     _studentService.bindParentProvisioning(_parentProvisioningService);
     _studentService.bindBrandingService(_schoolBrandingService);
     _studentService.bindSchoolConfig(_schoolConfigRepository);
+    _studentService.bindObjectStorage(ObjectStorageService(_env));
+    _enterpriseSuiteService.bindFiscalPeriodGuard(_enterpriseCompleteService.assertDateInOpenPeriod);
+    final _unusedPiiReady = PiiCipher(secret: _env['PII_ENCRYPTION_KEY'] ?? _env['JWT_SECRET']).isEnabled;
+    if (_unusedPiiReady) {
+      _log.info('pii_cipher_configured');
+    }
     _schoolDriverService.bindLeaveRepository(_studentLeaveService.leaveRepo, students: _studentService);
     _headDriverService.bindLeaveRepository(_studentLeaveService.leaveRepo, students: _studentService);
     _academicStructureService.bindBranding(_schoolBrandingService, schoolId: 'sch-1');

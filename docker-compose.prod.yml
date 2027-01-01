@@ -98,6 +98,25 @@ services:
     networks:
       - default
 
+  grafana:
+    image: grafana/grafana-oss:11.2.2
+    container_name: school_erp_grafana
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-change_me_grafana_password}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+    ports:
+      - "127.0.0.1:3001:3000"
+    networks:
+      - default
+
   db_backup:
     image: mysql:8.4
     container_name: school_erp_db_backup
@@ -116,12 +135,13 @@ services:
     volumes:
       - ./backups:/backups
       - ./scripts/backup-mysql.sh:/usr/local/bin/backup-mysql.sh:ro
-    entrypoint: ["/bin/bash", "-c", "while true; do /usr/local/bin/backup-mysql.sh || true; sleep $${BACKUP_INTERVAL_SECONDS:-86400}; done"]
+    entrypoint: ["/bin/bash", "-c", "while true; do /bin/bash /usr/local/bin/backup-mysql.sh || true; sleep $${BACKUP_INTERVAL_SECONDS:-86400}; done"]
     networks:
       - default
 
 volumes:
   prometheus_data:
+  grafana_data:
 
 networks:
   default:

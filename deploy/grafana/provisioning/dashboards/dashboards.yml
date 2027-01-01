@@ -1,0 +1,11 @@
+apiVersion: 1
+
+providers:
+  - name: KimaraERP
+    orgId: 1
+    folder: Kimara ERP
+    type: file
+    disableDeletion: false
+    editable: false
+    options:
+      path: /etc/grafana/provisioning/dashboards

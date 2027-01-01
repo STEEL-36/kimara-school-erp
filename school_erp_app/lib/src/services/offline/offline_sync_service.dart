@@ -53,6 +53,35 @@ class OfflineMutation {
       );
 }
 
+/// Offline mutation that collided with a newer server version (HTTP 409/412).
+class OfflineSyncConflict {
+  OfflineSyncConflict({
+    required this.mutation,
+    required this.statusCode,
+    required this.serverMessage,
+    required this.detectedAtIso,
+  });
+
+  final OfflineMutation mutation;
+  final int statusCode;
+  final String serverMessage;
+  final String detectedAtIso;
+
+  Map<String, dynamic> toJson() => {
+        'mutation': mutation.toJson(),
+        'statusCode': statusCode,
+        'serverMessage': serverMessage,
+        'detectedAtIso': detectedAtIso,
+      };
+
+  factory OfflineSyncConflict.fromJson(Map<String, dynamic> json) => OfflineSyncConflict(
+        mutation: OfflineMutation.fromJson(Map<String, dynamic>.from(json['mutation'] as Map? ?? const {})),
+        statusCode: (json['statusCode'] as num?)?.toInt() ?? 409,
+        serverMessage: json['serverMessage']?.toString() ?? 'Version conflict',
+        detectedAtIso: json['detectedAtIso']?.toString() ?? '',
+      );
+}
+
 /// Offline response cache + persistent FIFO mutation queue replayed on reconnect.
 class OfflineSyncService {
   OfflineSyncService({
@@ -64,16 +93,19 @@ class OfflineSyncService {
         _connectivity = connectivity;
 
   static const _queueKey = 'school_erp_offline_mutation_queue_v1';
+  static const _conflictsKey = 'school_erp_offline_conflicts_v1';
   static const _cachePrefix = 'school_erp_offline_cache_v1_';
 
   final Future<SharedPreferences> Function() _prefsLoader;
   final Dio Function() _dioReader;
   final ConnectivityService? _connectivity;
   final _pendingCountController = StreamController<int>.broadcast();
+  final _conflictCountController = StreamController<int>.broadcast();
   StreamSubscription<bool>? _connectivitySub;
   bool _syncing = false;
 
   Stream<int> watchPendingCount() => _pendingCountController.stream;
+  Stream<int> watchConflictCount() => _conflictCountController.stream;
 
   void startAutoSync() {
     _connectivitySub?.cancel();
@@ -174,6 +206,7 @@ class OfflineSyncService {
       if (queue.isEmpty) return (flushed: 0, remaining: 0);
 
       final remaining = <OfflineMutation>[];
+      final conflicts = (await listConflicts()).toList();
       var abortedForNetwork = false;
       for (var i = 0; i < queue.length; i++) {
         final item = queue[i];
@@ -192,20 +225,68 @@ class OfflineSyncService {
           );
           flushed++;
         } on DioException catch (e) {
+          final status = e.response?.statusCode ?? 0;
           if (_isNetworkFailure(e)) {
             abortedForNetwork = true;
             remaining.add(item.copyWith(retryCount: item.retryCount + 1));
-          } else if ((e.response?.statusCode ?? 500) >= 500 && item.retryCount < 5) {
+          } else if (status == 409 || status == 412) {
+            final serverMsg = (e.response?.data is Map)
+                ? '${(e.response?.data as Map)['error'] ?? (e.response?.data as Map)['message'] ?? 'Server record changed'}'
+                : 'Server record changed (HTTP $status)';
+            conflicts.add(
+              OfflineSyncConflict(
+                mutation: item,
+                statusCode: status,
+                serverMessage: serverMsg,
+                detectedAtIso: DateTime.now().toUtc().toIso8601String(),
+              ),
+            );
+          } else if (status >= 500 && item.retryCount < 5) {
             remaining.add(item.copyWith(retryCount: item.retryCount + 1));
           }
-          // 4xx validation errors are dropped after failure so they don't block the queue.
+          // Non-conflict 4xx validation errors are dropped so they don't block the queue.
         }
       }
       await _saveQueue(remaining);
+      await _saveConflicts(conflicts);
       return (flushed: flushed, remaining: remaining.length);
     } finally {
       _syncing = false;
     }
+  }
+
+  Future<List<OfflineSyncConflict>> listConflicts() async {
+    final prefs = await _prefsLoader();
+    final raw = prefs.getString(_conflictsKey);
+    if (raw == null || raw.isEmpty) return const [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list
+          .whereType<Map<dynamic, dynamic>>()
+          .map((e) => OfflineSyncConflict.fromJson(Map<String, dynamic>.from(e)))
+          .toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Resolves a sync conflict by re-enqueuing the local payload with force-overwrite.
+  Future<void> resolveConflictKeepLocal(String mutationId) async {
+    final conflicts = (await listConflicts()).toList();
+    final idx = conflicts.indexWhere((c) => c.mutation.id == mutationId);
+    if (idx < 0) return;
+    final hit = conflicts.removeAt(idx);
+    await _saveConflicts(conflicts);
+    final payload = hit.mutation.data is Map
+        ? {...Map<String, dynamic>.from(hit.mutation.data as Map), 'forceOverwrite': true}
+        : hit.mutation.data;
+    await enqueue(method: hit.mutation.method, path: hit.mutation.path, data: payload);
+  }
+
+  /// Resolves a sync conflict by discarding the conflicting offline mutation.
+  Future<void> resolveConflictDiscardLocal(String mutationId) async {
+    final conflicts = (await listConflicts()).where((c) => c.mutation.id != mutationId).toList();
+    await _saveConflicts(conflicts);
   }
 
   Future<void> _saveQueue(List<OfflineMutation> items) async {
@@ -213,6 +294,14 @@ class OfflineSyncService {
     await prefs.setString(_queueKey, jsonEncode(items.map((e) => e.toJson()).toList()));
     if (!_pendingCountController.isClosed) {
       _pendingCountController.add(items.length);
+    }
+  }
+
+  Future<void> _saveConflicts(List<OfflineSyncConflict> items) async {
+    final prefs = await _prefsLoader();
+    await prefs.setString(_conflictsKey, jsonEncode(items.map((e) => e.toJson()).toList()));
+    if (!_conflictCountController.isClosed) {
+      _conflictCountController.add(items.length);
     }
   }
 
@@ -225,6 +314,7 @@ class OfflineSyncService {
   void dispose() {
     _connectivitySub?.cancel();
     _pendingCountController.close();
+    _conflictCountController.close();
   }
 }
 
@@ -243,4 +333,10 @@ final pendingOfflineSyncCountProvider = StreamProvider<int>((ref) async* {
   final service = ref.watch(offlineSyncServiceProvider);
   yield (await service.listPending()).length;
   yield* service.watchPendingCount();
+});
+
+final pendingOfflineConflictsProvider = StreamProvider<int>((ref) async* {
+  final service = ref.watch(offlineSyncServiceProvider);
+  yield (await service.listConflicts()).length;
+  yield* service.watchConflictCount();
 });

@@ -204,9 +204,11 @@ HeadmasterRepository buildHeadmasterRepository(DotEnv env, CatalogStore catalog)
 }
 
 BoardingGuardianRepository buildBoardingGuardianRepository(DotEnv env, CatalogStore catalog) {
-  InMemoryBoardingGuardianRepository.seedDevFixtures();
   if (useMysqlRepositories(env)) {
     return CatalogBoardingGuardianRepository(catalog);
+  }
+  if ((env['TEST_FIXTURES'] ?? 'false').toLowerCase() == 'true') {
+    InMemoryBoardingGuardianRepository.seedDevFixtures();
   }
   return InMemoryBoardingGuardianRepository();
 }
@@ -233,10 +235,14 @@ SchoolDirectorRepository buildSchoolDirectorRepository(DotEnv env, CatalogStore 
 }
 
 MfaService buildMfaService(DotEnv env) {
+  final enforce = (env['ENFORCE_PRIVILEGED_MFA'] ?? 'false').toLowerCase() == 'true';
   if (useMysqlRepositories(env)) {
-    return MfaService(repository: MysqlMfaRepository(MysqlDatabase.shared(env)));
+    return MfaService(
+      repository: MysqlMfaRepository(MysqlDatabase.shared(env)),
+      enforcePrivilegedMfa: enforce,
+    );
   }
-  return MfaService();
+  return MfaService(enforcePrivilegedMfa: enforce);
 }
 
 SubjectTeacherRepository buildSubjectTeacherRepository(DotEnv env) {
