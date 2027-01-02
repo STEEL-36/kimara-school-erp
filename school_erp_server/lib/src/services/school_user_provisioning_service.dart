@@ -48,6 +48,8 @@ class SchoolUserProvisioningService {
     required String fullName,
     required String roleCode,
     String? temporaryPassword,
+    String? phone,
+    List<String>? roles,
   }) async {
     await validateNewAccount(email: email, temporaryPassword: temporaryPassword);
 
@@ -71,22 +73,74 @@ class SchoolUserProvisioningService {
     await _memberships.addMembership(userId: userId, schoolId: schoolId);
     await _assignAcademicUnitIfNeeded(userId, roleCode);
 
+    final effectiveRoles = (roles != null && roles.isNotEmpty) ? roles : [roleCode];
+    final roleDisplay = effectiveRoles.join(', ');
+
     await _sendCredentialsEmail(
       schoolId: schoolId,
       email: normalizedEmail,
       fullName: name,
       password: password,
-      roleCode: roleCode,
+      roleCode: roleDisplay,
     );
+
+    final cleanPhone = (phone ?? '').trim();
+    Map<String, dynamic>? smsDelivery;
+    if (cleanPhone.isNotEmpty) {
+      smsDelivery = await sendCredentialsSms(
+        schoolId: schoolId,
+        userId: userId,
+        phone: cleanPhone,
+        email: normalizedEmail,
+        fullName: name,
+        password: password,
+        roleCode: roleDisplay,
+      );
+    }
 
     return {
       'userId': userId,
       'email': normalizedEmail,
       'fullName': name,
       'role': roleCode,
+      if (cleanPhone.isNotEmpty) 'phone': cleanPhone,
       'mustChangePassword': true,
       'temporaryPassword': password,
+      if (smsDelivery != null) 'smsDelivery': smsDelivery,
     };
+  }
+
+  /// Sends staff login credentials (email, temporary password, role) via SMS.
+  Future<Map<String, dynamic>?> sendCredentialsSms({
+    required String schoolId,
+    required String userId,
+    required String phone,
+    required String email,
+    required String fullName,
+    required String password,
+    required String roleCode,
+  }) async {
+    final delivery = _messageDelivery;
+    final cleanPhone = phone.trim();
+    if (delivery == null || cleanPhone.isEmpty) return null;
+    try {
+      return await delivery.send(
+        schoolId: schoolId,
+        channel: 'SMS',
+        recipient: cleanPhone,
+        subject: 'School ERP Credentials',
+        body:
+            'School ERP account ($fullName): Role: $roleCode | Email: $email | '
+            'Temp Password: $password. Sign in & change password.',
+        data: {
+          'smsType': 'transactional',
+          'idempotencyKey': 'staff-creds-$userId',
+          'role': roleCode,
+        },
+      );
+    } catch (e) {
+      return {'status': 'FAILED', 'provider': 'sms', 'error': '$e'};
+    }
   }
 
   String _generateTemporaryPassword() {

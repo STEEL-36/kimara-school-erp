@@ -620,6 +620,7 @@ Future<void> showAssignLoginDialog(
   var primaryRole = employee['roleId']?.toString();
   final modules = <String>{};
   final emailController = TextEditingController(text: employee['email']?.toString() ?? '');
+  final phoneController = TextEditingController(text: employee['phone']?.toString() ?? '');
   final tempPasswordController = TextEditingController();
 
   if (!context.mounted) return;
@@ -660,6 +661,8 @@ Future<void> showAssignLoginDialog(
                         ),
                       if ('${employee['email'] ?? ''}'.isNotEmpty)
                         Text('${employee['email']}', style: Theme.of(ctx).textTheme.bodySmall),
+                      if ('${employee['phone'] ?? ''}'.isNotEmpty)
+                        Text('${employee['phone']}', style: Theme.of(ctx).textTheme.bodySmall),
                     ],
                   ),
                 ),
@@ -668,6 +671,15 @@ Future<void> showAssignLoginDialog(
                   controller: emailController,
                   decoration: InputDecoration(labelText: l10n.ssaLoginEmail),
                   keyboardType: TextInputType.emailAddress,
+                ),
+                const SizedBox(height: AppSpacing.md),
+                TextField(
+                  controller: phoneController,
+                  decoration: const InputDecoration(
+                    labelText: 'Phone Number (for SMS credentials)',
+                    hintText: '0712345678 or +255712345678',
+                  ),
+                  keyboardType: TextInputType.phone,
                 ),
                 const SizedBox(height: AppSpacing.md),
                 TextField(
@@ -721,6 +733,7 @@ Future<void> showAssignLoginDialog(
                     try {
                       final body = <String, dynamic>{
                         'email': emailController.text.trim(),
+                        if (phoneController.text.trim().isNotEmpty) 'phone': phoneController.text.trim(),
                         'role': primaryRole,
                         'extraModuleAccess': modules.toList(),
                       };
@@ -757,6 +770,7 @@ Future<void> showAssignLoginDialog(
   );
 
   emailController.dispose();
+  phoneController.dispose();
   tempPasswordController.dispose();
 }
 
@@ -774,6 +788,7 @@ class _CreateStaffAccountPageState extends ConsumerState<CreateStaffAccountPage>
   final _formKey = GlobalKey<FormState>();
   final _fullName = TextEditingController();
   final _email = TextEditingController();
+  final _phone = TextEditingController();
   final _password = TextEditingController();
   String _role = 'hrStaff';
   bool _submitting = false;
@@ -782,6 +797,7 @@ class _CreateStaffAccountPageState extends ConsumerState<CreateStaffAccountPage>
   void dispose() {
     _fullName.dispose();
     _email.dispose();
+    _phone.dispose();
     _password.dispose();
     super.dispose();
   }
@@ -854,6 +870,15 @@ class _CreateStaffAccountPageState extends ConsumerState<CreateStaffAccountPage>
                 },
               ),
               const SizedBox(height: AppSpacing.md),
+              TextFormField(
+                controller: _phone,
+                decoration: const InputDecoration(
+                  labelText: 'Phone Number (for SMS credentials)',
+                  hintText: '0712345678 or +255712345678',
+                ),
+                keyboardType: TextInputType.phone,
+              ),
+              const SizedBox(height: AppSpacing.md),
               DropdownButtonFormField<String>(
                 initialValue: _role,
                 decoration: InputDecoration(labelText: l10n.ssaPrimaryRole),
@@ -899,6 +924,7 @@ class _CreateStaffAccountPageState extends ConsumerState<CreateStaffAccountPage>
       final body = <String, dynamic>{
         'fullName': _fullName.text.trim(),
         'email': _email.text.trim(),
+        if (_phone.text.trim().isNotEmpty) 'phone': _phone.text.trim(),
         'role': _role,
       };
       if (_password.text.trim().isNotEmpty) body['temporaryPassword'] = _password.text.trim();

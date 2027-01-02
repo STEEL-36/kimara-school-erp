@@ -51,6 +51,7 @@ class SchoolAdminProvisioningService {
     required String email,
     required String fullName,
     String? temporaryPassword,
+    String? phone,
   }) async {
     final normalizedEmail = email.trim().toLowerCase();
     if (normalizedEmail.isEmpty) {
@@ -93,12 +94,22 @@ class SchoolAdminProvisioningService {
       password: password,
       roleLabel: 'school administrator',
     );
+    await _sendCredentialsSms(
+      schoolId: schoolId,
+      userId: userId,
+      phone: phone,
+      email: normalizedEmail,
+      fullName: name,
+      password: password,
+      roleCode: schoolAdminRoleCode,
+    );
 
     return {
       'userId': userId,
       'email': normalizedEmail,
       'fullName': name,
       'role': schoolAdminRoleCode,
+      if ((phone ?? '').trim().isNotEmpty) 'phone': phone!.trim(),
       'mustChangePassword': true,
       'temporaryPassword': password,
     };
@@ -208,5 +219,31 @@ class SchoolAdminProvisioningService {
           'Temporary password: $password\n\n'
           'Sign in and change your password immediately.',
     );
+  }
+
+  Future<void> _sendCredentialsSms({
+    required String schoolId,
+    required String userId,
+    required String? phone,
+    required String email,
+    required String fullName,
+    required String password,
+    required String roleCode,
+  }) async {
+    final delivery = _messageDelivery;
+    final cleanPhone = (phone ?? '').trim();
+    if (delivery == null || cleanPhone.isEmpty) return;
+    try {
+      await delivery.send(
+        schoolId: schoolId,
+        channel: 'SMS',
+        recipient: cleanPhone,
+        subject: 'School ERP Admin Credentials',
+        body:
+            'School ERP account ($fullName): Role: $roleCode | Email: $email | '
+            'Temp Password: $password. Sign in & change password.',
+        data: {'smsType': 'transactional', 'idempotencyKey': 'admin-creds-$userId'},
+      );
+    } catch (_) {}
   }
 }

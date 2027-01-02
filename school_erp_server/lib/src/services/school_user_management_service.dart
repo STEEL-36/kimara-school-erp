@@ -150,12 +150,14 @@ class SchoolUserManagementService {
         'Add all other staff as employees in HR first, then create their account from Pending HR Profiles.',
       );
     }
+    final phone = (body['phone'] as String? ?? '').trim();
     final created = await _provisioning.provision(
       schoolId: schoolId,
       email: body['email'] as String? ?? '',
       fullName: body['fullName'] as String? ?? '',
       roleCode: role,
       temporaryPassword: body['temporaryPassword'] as String?,
+      phone: phone,
     );
     if (role == hrRoleCode) {
       await _ensureEmployeeForUser(
@@ -164,6 +166,7 @@ class SchoolUserManagementService {
         fullName: created['fullName'] as String,
         email: created['email'] as String,
         roleCode: created['role'] as String,
+        phone: phone,
       );
     }
     return created;
@@ -230,6 +233,8 @@ class SchoolUserManagementService {
     final bodyEmail = (body['email'] as String? ?? '').trim().toLowerCase();
     final email = bodyEmail.isNotEmpty ? bodyEmail : employee.email.trim().toLowerCase();
     if (email.isEmpty) throw ArgumentError('Employee email is required for system access');
+    final bodyPhone = (body['phone'] as String? ?? '').trim();
+    final phone = bodyPhone.isNotEmpty ? bodyPhone : employee.phone.trim();
 
     Map<String, dynamic>? createdUser;
     var userId = employee.userId ?? '';
@@ -241,16 +246,19 @@ class SchoolUserManagementService {
         await _memberships.addMembership(userId: userId, schoolId: schoolId);
         await _users.setUserRoles(userId, _allRoles(primary, additionalRoles));
       } else {
+        final effectiveRoles = _allRoles(primary, additionalRoles);
         createdUser = await _provisioning.provision(
           schoolId: schoolId,
           email: email,
           fullName: employee.fullName,
           roleCode: primary,
           temporaryPassword: body['temporaryPassword'] as String?,
+          phone: phone,
+          roles: effectiveRoles,
         );
         userId = createdUser['userId'] as String;
         if (additionalRoles.isNotEmpty) {
-          await _users.setUserRoles(userId, _allRoles(primary, additionalRoles));
+          await _users.setUserRoles(userId, effectiveRoles);
         }
       }
     } else {
@@ -263,6 +271,7 @@ class SchoolUserManagementService {
       {
         'userId': userId,
         'roleId': primary,
+        if (phone.isNotEmpty) 'phone': phone,
         'profile': {
           ...employee.profile.toJson(),
           'systemRole': primary,
@@ -368,10 +377,28 @@ class SchoolUserManagementService {
     final refreshed = await _users.findById(userId);
     if (refreshed == null) throw StateError('User not found');
     final employee = await _hr.getEmployeeByUserId(userId);
+    final resetPhone = (body['phone'] as String? ?? employee?.phone ?? '').trim();
+
+    Map<String, dynamic>? smsDelivery;
+    if (temporaryPassword != null && resetPhone.isNotEmpty) {
+      final roleDisplay = refreshed.roleCodes.isNotEmpty
+          ? refreshed.roleCodes.join(', ')
+          : (employee?.roleId ?? '');
+      smsDelivery = await _provisioning.sendCredentialsSms(
+        schoolId: schoolId,
+        userId: '${userId}-reset-${DateTime.now().millisecondsSinceEpoch}',
+        phone: resetPhone,
+        email: refreshed.email,
+        fullName: refreshed.fullName,
+        password: temporaryPassword,
+        roleCode: roleDisplay,
+      );
+    }
 
     return {
       ..._userJson(refreshed, employee),
       if (temporaryPassword != null) 'temporaryPassword': temporaryPassword,
+      if (smsDelivery != null) 'smsDelivery': smsDelivery,
       if (temporaryPassword != null)
         'message':
             'Temporary password set. Share it securely — the user must choose a new password on next login.',
@@ -573,6 +600,7 @@ class SchoolUserManagementService {
     required String fullName,
     required String email,
     required String roleCode,
+    String? phone,
   }) async {
     if (await _hr.getEmployeeByUserId(userId) != null) return;
 
@@ -600,6 +628,7 @@ class SchoolUserManagementService {
           'lastName': lastName,
           'gender': 'UNSPECIFIED',
           'email': email.trim().toLowerCase(),
+          if ((phone ?? '').trim().isNotEmpty) 'phone': phone!.trim(),
           'departmentId': dept.id,
           'roleId': roleCode,
           'employmentType': EmploymentType.permanent.wire,
