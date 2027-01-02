@@ -238,6 +238,9 @@ class ExpulsionRecommendation {
     required this.recommendationDate,
     required this.summary,
     required this.status,
+    this.decidedBy = '',
+    this.decidedAt = '',
+    this.decisionNotes = '',
   });
 
   final String id;
@@ -247,6 +250,9 @@ class ExpulsionRecommendation {
   final String recommendationDate;
   final String summary;
   final String status;
+  final String decidedBy;
+  final String decidedAt;
+  final String decisionNotes;
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -256,6 +262,9 @@ class ExpulsionRecommendation {
         'recommendationDate': recommendationDate,
         'summary': summary,
         'status': status,
+        if (decidedBy.isNotEmpty) 'decidedBy': decidedBy,
+        if (decidedAt.isNotEmpty) 'decidedAt': decidedAt,
+        if (decisionNotes.isNotEmpty) 'decisionNotes': decisionNotes,
       };
 
   factory ExpulsionRecommendation.fromJson(Map<String, dynamic> json) => ExpulsionRecommendation(
@@ -264,8 +273,11 @@ class ExpulsionRecommendation {
         studentName: json['studentName'] as String? ?? '',
         caseId: json['caseId'] as String? ?? '',
         recommendationDate: json['recommendationDate'] as String? ?? '',
-        summary: json['summary'] as String? ?? '',
+        summary: (json['summary'] ?? json['reason'] ?? '') as String,
         status: json['status'] as String? ?? 'PENDING',
+        decidedBy: json['decidedBy'] as String? ?? '',
+        decidedAt: json['decidedAt'] as String? ?? '',
+        decisionNotes: json['decisionNotes'] as String? ?? '',
       );
 }
 
@@ -327,6 +339,9 @@ class ParentDisciplineCommunication {
     required this.channel,
     required this.sentDate,
     required this.relatedCaseId,
+    this.recipient = '',
+    this.deliveryStatus = 'LOGGED',
+    this.deliveryId = '',
   });
 
   final String id;
@@ -337,6 +352,9 @@ class ParentDisciplineCommunication {
   final String channel;
   final String sentDate;
   final String relatedCaseId;
+  final String recipient;
+  final String deliveryStatus;
+  final String deliveryId;
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -347,6 +365,9 @@ class ParentDisciplineCommunication {
         'channel': channel,
         'sentDate': sentDate,
         'relatedCaseId': relatedCaseId,
+        if (recipient.isNotEmpty) 'recipient': recipient,
+        'deliveryStatus': deliveryStatus,
+        if (deliveryId.isNotEmpty) 'deliveryId': deliveryId,
       };
 
   factory ParentDisciplineCommunication.fromJson(Map<String, dynamic> json) => ParentDisciplineCommunication(
@@ -358,6 +379,9 @@ class ParentDisciplineCommunication {
         channel: json['channel'] as String? ?? 'SMS',
         sentDate: json['sentDate'] as String? ?? '',
         relatedCaseId: json['relatedCaseId'] as String? ?? '',
+        recipient: json['recipient'] as String? ?? '',
+        deliveryStatus: json['deliveryStatus'] as String? ?? 'LOGGED',
+        deliveryId: json['deliveryId'] as String? ?? '',
       );
 }
 

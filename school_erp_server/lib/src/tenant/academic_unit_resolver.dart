@@ -11,6 +11,7 @@ import 'package:school_erp_server/src/repositories/security_audit_repository.dar
 import 'package:school_erp_server/src/repositories/user_repository.dart';
 import 'package:school_erp_server/src/tenant/academic_unit_context.dart';
 import 'package:school_erp_server/src/tenant/staff_academic_unit_service.dart';
+import 'package:school_erp_server/src/tenant/tenant_school_scope.dart';
 
 /// Resolves institution + academic unit from JWT (single-school model).
 class AcademicUnitResolver {
@@ -69,12 +70,15 @@ class AcademicUnitResolver {
       throw AcademicUnitAccessDenied('Password change required');
     }
 
+    final resolvedSchoolId = claims.institutionId.isNotEmpty ? claims.institutionId : Institution.lowerSchoolId;
+    TenantSchoolScope.setCurrentSchoolId(resolvedSchoolId);
+
     return AcademicUnitContext(
       user: effectiveUser,
       claims: JwtClaims(
         userId: claims.userId,
         roles: user.roleCodes,
-        institutionId: claims.institutionId.isNotEmpty ? claims.institutionId : Institution.lowerSchoolId,
+        institutionId: resolvedSchoolId,
         activeAcademicUnit: academicUnit,
         activeRole: activeRole.name,
         expiresAtEpoch: claims.expiresAtEpoch,

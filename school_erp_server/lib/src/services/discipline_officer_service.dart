@@ -1,14 +1,23 @@
 import 'package:school_erp_server/src/models/discipline_officer.dart';
 import 'package:school_erp_server/src/repositories/discipline_officer_repository.dart';
 import 'package:school_erp_server/src/repositories/student_repository.dart';
+import 'package:school_erp_server/src/services/message_delivery_service.dart';
+import 'package:school_erp_server/src/tenant/tenant_school_scope.dart';
 
 class DisciplineOfficerService {
-  DisciplineOfficerService(this._repo, {StudentRepository? students}) : _students = students;
+  DisciplineOfficerService(this._repo, {StudentRepository? students, MessageDeliveryService? messageDelivery})
+      : _students = students,
+        _messageDelivery = messageDelivery;
   final DisciplineOfficerRepository _repo;
   StudentRepository? _students;
+  MessageDeliveryService? _messageDelivery;
 
   void bindStudents(StudentRepository? students) {
     _students = students;
+  }
+
+  void bindMessageDelivery(MessageDeliveryService? service) {
+    _messageDelivery = service;
   }
 
   Future<Map<String, dynamic>> dashboardOverview() async {
@@ -243,6 +252,56 @@ class DisciplineOfficerService {
     }));
   }
 
+  Future<ExpulsionRecommendation> decideExpulsion({
+    required String expulsionId,
+    required bool approve,
+    required String decidedBy,
+    String? notes,
+    String? schoolId,
+  }) async {
+    final all = await _repo.listExpulsions();
+    final current = all.where((e) => e.id == expulsionId).firstOrNull;
+    if (current == null) {
+      throw StateError('Expulsion recommendation not found');
+    }
+    final nextStatus = approve ? 'APPROVED' : 'REJECTED';
+    final updated = await _repo.saveExpulsion(
+      ExpulsionRecommendation(
+        id: current.id,
+        studentId: current.studentId,
+        studentName: current.studentName,
+        caseId: current.caseId,
+        recommendationDate: current.recommendationDate,
+        summary: current.summary,
+        status: nextStatus,
+        decidedBy: decidedBy,
+        decidedAt: DateTime.now().toUtc().toIso8601String(),
+        decisionNotes: notes?.trim() ?? '',
+      ),
+    );
+    if (current.caseId.isNotEmpty) {
+      final cases = await _repo.listCases();
+      final linkedCase = cases.where((c) => c.id == current.caseId).firstOrNull;
+      if (linkedCase != null) {
+        await _repo.saveCase(linkedCase.copyWith(status: approve ? 'EXPELLED' : 'EXPULSION_REJECTED'));
+      }
+    }
+    if (approve && _messageDelivery != null && current.studentId.isNotEmpty) {
+      final recipient = await _resolveGuardianRecipient(current.studentId, 'SMS');
+      if (recipient.isNotEmpty) {
+        await _messageDelivery!.send(
+          schoolId: TenantSchoolScope.resolveSchoolId(schoolId ?? 'sch-1'),
+          channel: 'SMS',
+          recipient: recipient,
+          subject: 'Headmaster Disciplinary Decision (${current.studentName})',
+          body: 'Official notice regarding ${current.studentName}: expulsion recommendation has been approved by the Headmaster.${notes != null && notes.trim().isNotEmpty ? ' Notes: ${notes.trim()}' : ''}',
+          data: {'expulsionId': updated.id, 'studentId': current.studentId},
+        );
+      }
+    }
+    return updated;
+  }
+
   Future<List<CounselingReferral>> listReferrals() => _repo.listReferrals();
 
   Future<CounselingReferral> createReferral(Map<String, dynamic> body) async {
@@ -252,11 +311,58 @@ class DisciplineOfficerService {
 
   Future<List<ParentDisciplineCommunication>> listCommunications() => _repo.listCommunications();
 
+  Future<String> _resolveGuardianRecipient(String studentId, String channel) async {
+    if (_students == null || studentId.trim().isEmpty) return '';
+    final student = await _students!.getStudent(studentId.trim());
+    if (student == null) return '';
+    if (channel == 'EMAIL') {
+      final e = (student.guardianEmail ?? student.motherEmail ?? student.fatherEmail ?? '').trim();
+      if (e.isNotEmpty) return e;
+    }
+    final p = (student.guardianPhone ?? student.motherPhone ?? student.fatherPhone ?? '').trim();
+    if (p.isNotEmpty) return p;
+    return (student.guardianEmail ?? student.motherEmail ?? student.fatherEmail ?? '').trim();
+  }
+
   Future<ParentDisciplineCommunication> sendCommunication(Map<String, dynamic> body) async {
     final id = body['id'] as String? ?? 'pc-${DateTime.now().millisecondsSinceEpoch}';
+    final studentId = '${body['studentId'] ?? ''}'.trim();
+    final requestedChannel = '${body['channel'] ?? 'SMS'}'.trim().toUpperCase();
+    final subject = '${body['subject'] ?? 'Discipline Notice'}'.trim();
+    final message = '${body['message'] ?? body['body'] ?? ''}'.trim();
+    var recipient = '${body['recipient'] ?? ''}'.trim();
+    if (recipient.isEmpty && studentId.isNotEmpty) {
+      recipient = await _resolveGuardianRecipient(studentId, requestedChannel);
+    }
+
+    var deliveryStatus = 'LOGGED';
+    var deliveryId = '';
+    if (_messageDelivery != null && recipient.isNotEmpty && message.isNotEmpty) {
+      final resolvedChannel = recipient.contains('@') ? 'EMAIL' : (requestedChannel == 'EMAIL' ? 'SMS' : requestedChannel);
+      final delivery = await _messageDelivery!.send(
+        schoolId: TenantSchoolScope.resolveSchoolId('${body['schoolId'] ?? 'sch-1'}'),
+        channel: resolvedChannel,
+        recipient: recipient,
+        subject: subject,
+        body: message,
+        data: {
+          if (studentId.isNotEmpty) 'studentId': studentId,
+          if ('${body['relatedCaseId'] ?? ''}'.isNotEmpty) 'caseId': '${body['relatedCaseId']}',
+        },
+      );
+      deliveryStatus = '${delivery['status'] ?? 'SENT'}';
+      deliveryId = '${delivery['id'] ?? ''}';
+    }
+
     return _repo.saveCommunication(ParentDisciplineCommunication.fromJson({
       ...body,
       'id': id,
+      'channel': requestedChannel,
+      'subject': subject,
+      'message': message,
+      if (recipient.isNotEmpty) 'recipient': recipient,
+      'deliveryStatus': deliveryStatus,
+      if (deliveryId.isNotEmpty) 'deliveryId': deliveryId,
       'sentDate': body['sentDate'] ?? DateTime.now().toIso8601String().split('T').first,
     }));
   }

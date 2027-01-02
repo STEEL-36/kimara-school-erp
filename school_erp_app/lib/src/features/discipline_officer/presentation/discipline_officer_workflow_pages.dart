@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:school_erp_app/src/core/l10n/l10n_extensions.dart';
-import 'package:school_erp_app/src/features/communication_center/presentation/communication_send_card.dart';
 import 'package:school_erp_app/src/features/discipline_officer/data/discipline_officer_repository.dart';
 import 'package:school_erp_app/src/features/discipline_officer/providers/discipline_officer_provider.dart';
 import 'package:school_erp_app/src/shared/presentation/role_workflow_kit.dart';
@@ -493,19 +492,36 @@ class DisciplineOfficerCommunicationsPage extends ConsumerWidget {
       emptyIcon: Icons.campaign_outlined,
       createLabel: l10n.doSendNotice,
       onCreate: () => _send(context, ref),
-      itemTitle: (i) => RoleWorkflowKit.pick(i, ['subject', 'title']),
-      itemSubtitle: (i) => RoleWorkflowKit.pick(i, ['message', 'sentAt']),
+      itemTitle: (i) => '${RoleWorkflowKit.pick(i, ['subject', 'title'])} · ${RoleWorkflowKit.pick(i, ['studentName', 'recipient'])}',
+      itemSubtitle: (i) => '${RoleWorkflowKit.pick(i, ['message', 'sentAt'])} (${i['deliveryStatus'] ?? 'LOGGED'})',
     );
   }
 
   Future<void> _send(BuildContext context, WidgetRef ref) async {
     final l10n = context.l10n;
-    final sent = await showCommunicationSendDialog(
+    final form = await RoleWorkflowKit.formDialog(
       context,
       title: l10n.doDisciplineNotice,
-      onSent: () => ref.invalidate(disciplineOfficerCommunicationsProvider),
+      fields: [
+        ('studentId', 'Student ID (for guardian auto-lookup)'),
+        ('studentName', l10n.attendanceStudentName),
+        ('recipient', 'Parent Phone or Email (optional if Student ID given)'),
+        ('subject', 'Subject'),
+        ('message', 'Message'),
+      ],
+      submitLabel: l10n.doSendNotice,
     );
-    if (sent == true && context.mounted) RoleWorkflowKit.snack(context, l10n.doNoticeSent);
+    if (form == null) return;
+    await ref.read(disciplineOfficerRepositoryProvider).sendCommunication({
+      'studentId': form['studentId'] ?? '',
+      'studentName': form['studentName'] ?? '',
+      'recipient': form['recipient'] ?? '',
+      'channel': (form['recipient'] ?? '').contains('@') ? 'EMAIL' : 'SMS',
+      'subject': form['subject']?.isNotEmpty == true ? form['subject'] : 'Discipline Notice',
+      'message': form['message'] ?? '',
+    });
+    ref.invalidate(disciplineOfficerCommunicationsProvider);
+    if (context.mounted) RoleWorkflowKit.snack(context, l10n.doNoticeSent);
   }
 }
 

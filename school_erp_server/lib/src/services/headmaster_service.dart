@@ -4,6 +4,7 @@ import 'package:school_erp_server/src/models/student_registration.dart';
 import 'package:school_erp_server/src/repositories/headmaster_repository.dart';
 import 'package:school_erp_server/src/repositories/user_repository.dart';
 import 'package:school_erp_server/src/services/academic_structure_service.dart';
+import 'package:school_erp_server/src/services/discipline_officer_service.dart';
 import 'package:school_erp_server/src/services/export_service.dart';
 import 'package:school_erp_server/src/services/headmaster_student_adapter.dart';
 import 'package:school_erp_server/src/services/school_analytics_service.dart';
@@ -13,6 +14,7 @@ import 'package:school_erp_server/src/services/school_branding_service.dart';
 import 'package:school_erp_server/src/services/student_service.dart';
 import 'package:school_erp_server/src/tenant/academic_unit_filter.dart';
 import 'package:school_erp_server/src/tenant/staff_academic_unit_service.dart';
+import 'package:school_erp_server/src/tenant/tenant_school_scope.dart';
 
 class HeadmasterActor {
   const HeadmasterActor({required this.userId, required this.displayName});
@@ -34,8 +36,11 @@ class HeadmasterService {
   StaffAcademicUnitService? _staffUnits;
   UserRepository? _users;
   SchoolBrandingService? _brandingService;
+  DisciplineOfficerService? _discipline;
 
   void bindBranding(SchoolBrandingService branding) => _brandingService = branding;
+
+  void bindDiscipline(DisciplineOfficerService discipline) => _discipline = discipline;
 
   void bindAnalytics(SchoolAnalyticsService analytics) => _analytics = analytics;
 
@@ -300,8 +305,40 @@ class HeadmasterService {
   }
 
   Future<Map<String, dynamic>> disciplineOverview(String schoolId) async {
-    if (_analytics != null) return _analytics!.headmasterDisciplineOverview(schoolId);
-    return {'cases': [], 'warnings': 0, 'expulsionsPending': 0};
+    final base = _analytics != null
+        ? await _analytics!.headmasterDisciplineOverview(schoolId)
+        : <String, dynamic>{'cases': <dynamic>[], 'warnings': 0, 'expulsionsPending': 0};
+    final expulsions = _discipline != null
+        ? (await _discipline!.listExpulsions()).map((e) => e.toJson()).toList()
+        : const <Map<String, dynamic>>[];
+    final pendingExpulsions = expulsions.where((e) => '${e['status'] ?? ''}'.toUpperCase() == 'PENDING').length;
+    final basePending = (base['expulsionsPending'] as num?)?.toInt() ?? 0;
+    return {
+      ...base,
+      'expulsions': expulsions,
+      'expulsionsPending': pendingExpulsions > basePending ? pendingExpulsions : basePending,
+    };
+  }
+
+  Future<Map<String, dynamic>> decideExpulsion(
+    String schoolId, {
+    required String expulsionId,
+    required bool approve,
+    required HeadmasterActor actor,
+    String? notes,
+  }) async {
+    final svc = _discipline;
+    if (svc == null) {
+      throw StateError('Discipline service is not bound');
+    }
+    final decided = await svc.decideExpulsion(
+      expulsionId: expulsionId,
+      approve: approve,
+      decidedBy: '${actor.displayName} (${actor.userId})',
+      notes: notes,
+      schoolId: schoolId,
+    );
+    return decided.toJson();
   }
 
   Future<Map<String, dynamic>> sendCommunication(Map<String, dynamic> body, {HeadmasterActor? actor}) async {
@@ -309,7 +346,7 @@ class HeadmasterService {
     final recipient = (body['recipient'] ?? '').toString();
     final subject = (body['subject'] ?? 'School communication').toString();
     final message = (body['message'] ?? body['body'] ?? '').toString();
-    final schoolId = Institution.id;
+    final schoolId = TenantSchoolScope.resolveSchoolId(Institution.id);
 
     if (recipient.isEmpty) {
       return {'status': 'SKIPPED', 'reason': 'No recipient specified'};

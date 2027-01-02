@@ -33,7 +33,9 @@ class InMemoryCatalogRepository implements CatalogStore {
   @override
   Future<ErpRecord> create(String resource, Map<String, dynamic> fields) async {
     final list = _store.putIfAbsent(resource, () => []);
-    final record = ErpRecord(id: _newId(resource), fields: Map<String, dynamic>.from(fields));
+    final explicitId = fields['id']?.toString().trim();
+    final id = (explicitId != null && explicitId.isNotEmpty) ? explicitId : _newId(resource);
+    final record = ErpRecord(id: id, fields: Map<String, dynamic>.from(fields));
     list.add(record);
     return record;
   }

@@ -57,6 +57,21 @@ class HeadmasterRepository {
     return r.data ?? {};
   }
 
+  Future<Map<String, dynamic>> decideExpulsion(
+    String expulsionId, {
+    required bool approve,
+    String? notes,
+  }) async {
+    final r = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/headmaster/discipline/expulsions/$expulsionId/decide',
+      data: {
+        'approve': approve,
+        if (notes != null && notes.trim().isNotEmpty) 'notes': notes.trim(),
+      },
+    );
+    return r.data ?? {};
+  }
+
   Future<Map<String, dynamic>> sendCommunication(Map<String, dynamic> body) async {
     final r = await _dio.post<Map<String, dynamic>>('/api/v1/headmaster/communications', data: body);
     return r.data ?? {};

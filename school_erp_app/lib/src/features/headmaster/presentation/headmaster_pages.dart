@@ -452,6 +452,10 @@ class HeadmasterDisciplinePage extends ConsumerWidget {
         error: (e, _) => ErpEmptyState(title: l10n.hmCouldNotLoadDisciplineData, error: e, icon: Icons.gavel_outlined),
         data: (data) {
           final cases = (data['cases'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+          final expulsions = (data['expulsions'] as List<dynamic>? ?? [])
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList();
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -462,6 +466,55 @@ class HeadmasterDisciplinePage extends ConsumerWidget {
               _InfoRow(l10n.hmExpulsionsPending, '${data['expulsionsPending'] ?? '—'}'),
               _InfoRow(l10n.hmInvestigationReports, '${data['investigationReports'] ?? '—'}'),
             ])),
+            if (expulsions.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.lg),
+              ErpSectionCard(
+                title: 'Expulsion Recommendations (${expulsions.length})',
+                child: Column(
+                  children: [
+                    for (final ex in expulsions)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          Icons.report_outlined,
+                          color: ex['status'] == 'PENDING' ? AppColors.danger : AppColors.success,
+                        ),
+                        title: Text('${ex['studentName'] ?? ''} · ${ex['status'] ?? 'PENDING'}'),
+                        subtitle: Text('${ex['summary'] ?? ex['reason'] ?? ''} (${ex['recommendationDate'] ?? ''})'),
+                        trailing: ex['status'] == 'PENDING'
+                            ? Wrap(
+                                spacing: 6,
+                                children: [
+                                  FilledButton.tonal(
+                                    onPressed: () async {
+                                      await ref.read(headmasterRepositoryProvider).decideExpulsion(
+                                            '${ex['id']}',
+                                            approve: true,
+                                          );
+                                      ref.invalidate(headmasterDisciplineProvider);
+                                      _refreshDashboard(ref);
+                                    },
+                                    child: const Text('Approve'),
+                                  ),
+                                  TextButton(
+                                    onPressed: () async {
+                                      await ref.read(headmasterRepositoryProvider).decideExpulsion(
+                                            '${ex['id']}',
+                                            approve: false,
+                                          );
+                                      ref.invalidate(headmasterDisciplineProvider);
+                                      _refreshDashboard(ref);
+                                    },
+                                    child: const Text('Reject'),
+                                  ),
+                                ],
+                              )
+                            : Chip(label: Text('${ex['status']}')),
+                      ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: AppSpacing.lg),
             ErpSectionCard(title: l10n.hmDisciplineCases, child: Column(children: [
               for (final c in cases)

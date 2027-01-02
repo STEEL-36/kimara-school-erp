@@ -1,5 +1,6 @@
 import 'package:school_erp_server/src/repositories/catalog_demo_fallback.dart';
 import 'package:school_erp_server/src/repositories/catalog_json_repository.dart';
+import 'package:school_erp_server/src/tenant/tenant_school_scope.dart';
 
 Future<List<T>> catalogList<T>({
   required CatalogJsonRepository store,
@@ -7,7 +8,8 @@ Future<List<T>> catalogList<T>({
   required Future<List<T>> Function() fallback,
   required T Function(Map<String, dynamic>) fromJson,
 }) async {
-  final rows = await store.listForSchool(schoolId);
+  final effectiveSchoolId = TenantSchoolScope.resolveSchoolId(schoolId);
+  final rows = await store.listForSchool(effectiveSchoolId);
   if (rows.isEmpty) {
     if (CatalogDemoFallback.enabled) return fallback();
     return [];
@@ -22,6 +24,7 @@ Future<T> catalogSave<T>({
   required String id,
   required Map<String, dynamic> Function(T) toJson,
 }) async {
-  await store.upsert(schoolId: schoolId, id: id, fields: toJson(item));
+  final effectiveSchoolId = TenantSchoolScope.resolveSchoolId(schoolId);
+  await store.upsert(schoolId: effectiveSchoolId, id: id, fields: toJson(item));
   return item;
 }

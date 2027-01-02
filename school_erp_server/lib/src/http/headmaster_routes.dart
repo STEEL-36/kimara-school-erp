@@ -145,6 +145,32 @@ class HeadmasterRoutes {
       writeJson(request.response, HttpStatus.ok, await service.disciplineOverview(tenant.activeSchoolId));
       return true;
     }
+    final expDecideMatch = RegExp(r'^/api/v1/headmaster/discipline/expulsions/([^/]+)/decide$').firstMatch(path);
+    if (expDecideMatch != null && method == 'POST') {
+      if (!_requireManageHeadmaster(request, tenant)) return true;
+      final data = await _body(request);
+      try {
+        final updated = await service.decideExpulsion(
+          tenant.activeSchoolId,
+          expulsionId: expDecideMatch.group(1)!,
+          approve: data['approve'] == true,
+          actor: actor,
+          notes: data['notes']?.toString(),
+        );
+        await _audit(
+          tenant,
+          data['approve'] == true ? 'HEADMASTER_EXPULSION_APPROVE' : 'HEADMASTER_EXPULSION_REJECT',
+          'discipline_expulsion',
+          expDecideMatch.group(1)!,
+          after: updated,
+          path: path,
+        );
+        writeJson(request.response, HttpStatus.ok, updated);
+      } on StateError catch (e) {
+        writeJson(request.response, HttpStatus.badRequest, {'error': e.message});
+      }
+      return true;
+    }
     if (path == '/api/v1/headmaster/communications' && method == 'POST') {
       if (!_requireManageHeadmaster(request, tenant)) return true;
       final result = await service.sendCommunication(await _body(request), actor: actor);

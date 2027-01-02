@@ -113,6 +113,7 @@ import 'package:school_erp_server/src/tenant/academic_unit_filter.dart';
 import 'package:school_erp_server/src/tenant/staff_academic_unit_service.dart';
 import 'package:school_erp_server/src/tenant/tenant_context.dart';
 import 'package:school_erp_server/src/tenant/tenant_guard.dart';
+import 'package:school_erp_server/src/tenant/tenant_school_scope.dart';
 import 'package:school_erp_server/src/tenant/tenant_resolver.dart';
 import 'package:school_erp_server/src/repositories/academic_unit_assignment_repository.dart';
 import 'package:school_erp_server/src/repositories/user_school_membership_repository.dart';
@@ -882,6 +883,8 @@ class SchoolErpServer {
     _schoolUserProvisioning.bindMessageDelivery(_messageDelivery);
     _automationService.bindMessageDelivery(_messageDelivery);
     _headmasterService.bindMessageDelivery(_messageDelivery);
+    _headmasterService.bindDiscipline(_disciplineOfficerService);
+    _disciplineOfficerService.bindMessageDelivery(_messageDelivery);
     _automationService.registerEventBus();
     CatalogDemoFallback.enabled =
         !SecurityConfig.isStrict(_env) && (_env['TEST_FIXTURES'] ?? 'false').toLowerCase() == 'true';
@@ -937,7 +940,7 @@ class SchoolErpServer {
         }
 
         try {
-          await _handleRequest(request, path, method);
+          await TenantSchoolScope.runScoped(() => _handleRequest(request, path, method));
         } on TenantAccessDenied catch (e) {
           _writeJson(request.response, HttpStatus.forbidden, {'error': 'Forbidden', 'message': e.message});
         } catch (e, st) {
