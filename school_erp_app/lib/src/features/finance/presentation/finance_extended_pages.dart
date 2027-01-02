@@ -230,21 +230,52 @@ class FinanceBillingRunsPage extends ConsumerWidget {
 
   Future<void> _runBilling(BuildContext context, WidgetRef ref, List<Map<String, dynamic>> structures) async {
     final l10n = context.l10n;
-    if (structures.isEmpty) {
+    final activeStructures = structures
+        .where((s) => '${s['status'] ?? 'ACTIVE'}'.toUpperCase() == 'ACTIVE')
+        .toList();
+    if (activeStructures.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(l10n.financeCreateFeeStructureFirst)));
       return;
     }
-    final feeId = structures.first['id'] as String? ?? '';
+    var feeId = activeStructures.first['id'] as String? ?? '';
     final labelCtrl = TextEditingController(text: l10n.financeTermBilling(DateTime.now().year));
     final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.financeRunBilling),
-        content: TextField(controller: labelCtrl, decoration: InputDecoration(labelText: l10n.financeRunLabel)),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.runLabel)),
-        ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(l10n.financeRunBilling),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: feeId,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Fee / Charge Plan'),
+                items: [
+                  for (final s in activeStructures)
+                    DropdownMenuItem<String>(
+                      value: s['id'] as String? ?? '',
+                      child: Text(
+                        '${s['name'] ?? 'Plan'} (${s['studentType'] ?? 'All'} · ${s['installmentCount'] ?? 1} inst · TZS ${s['amountTzs'] ?? s['amount_tzs'] ?? 0})',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) {
+                  if (v != null && v.isNotEmpty) {
+                    setDialogState(() => feeId = v);
+                  }
+                },
+              ),
+              const SizedBox(height: 12),
+              TextField(controller: labelCtrl, decoration: InputDecoration(labelText: l10n.financeRunLabel)),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(l10n.cancel)),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(l10n.runLabel)),
+          ],
+        ),
       ),
     );
     if (saved != true) return;

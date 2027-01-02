@@ -77,6 +77,11 @@ class FinanceRepository {
     return Map<String, dynamic>.from(response.data ?? {});
   }
 
+  Future<Map<String, dynamic>> updateFeeStructure(String id, Map<String, dynamic> body) async {
+    final response = await _dio.patch<Map<String, dynamic>>('/api/v1/finance/fee-structures/$id', data: body);
+    return Map<String, dynamic>.from(response.data ?? {});
+  }
+
   Future<Map<String, dynamic>> registerPayment({
     required String invoiceId,
     required double amount,

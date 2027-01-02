@@ -748,6 +748,11 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
                   label: const Text('Assign Control No.'),
                 ),
                 OutlinedButton.icon(
+                  onPressed: () => context.push('/finance/categories'),
+                  icon: const Icon(Icons.layers_outlined),
+                  label: const Text('Fee & Installment Plans'),
+                ),
+                OutlinedButton.icon(
                   onPressed: () => context.push('/finance/scholarships'),
                   icon: const Icon(Icons.discount_outlined),
                   label: const Text('Fee Waivers & Structures'),

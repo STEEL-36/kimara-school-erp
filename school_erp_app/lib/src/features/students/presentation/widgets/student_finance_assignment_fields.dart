@@ -45,6 +45,36 @@ class _StudentFinanceAssignmentFieldsState extends ConsumerState<StudentFinanceA
     widget.onChargesChanged(_charges.map((c) => c.toJson()).where((c) => c.isNotEmpty).toList());
   }
 
+  static String _normStudentType(String raw) {
+    final upper = raw.trim().toUpperCase().replaceAll(RegExp(r'[\s-]+'), '_');
+    return switch (upper) {
+      'DAY' || 'DAY_SCHOLAR' || 'DAYSCHOLAR' => 'DAY_SCHOLAR',
+      'BOARDING' || 'BOARDER' => 'BOARDING',
+      'ALL' || 'ANY' || '' => '',
+      _ => upper,
+    };
+  }
+
+  bool _matchesStudentStructure(Map<String, dynamic> s) {
+    final status = '${s['status'] ?? 'ACTIVE'}'.trim().toUpperCase();
+    if (status != 'ACTIVE') return false;
+    final sClass = '${s['className'] ?? s['class_name'] ?? ''}'.trim().toLowerCase();
+    if (sClass.isNotEmpty && sClass != widget.student.className.trim().toLowerCase()) {
+      return false;
+    }
+    final sType = _normStudentType('${s['studentType'] ?? s['student_type'] ?? ''}');
+    final studentNorm = _normStudentType(widget.student.studentType);
+    if (sType.isNotEmpty && sType != studentNorm) {
+      return false;
+    }
+    final chargeType = '${s['chargeType'] ?? s['charge_type'] ?? 'TUITION'}'.trim().toUpperCase();
+    final reqTransport = s['requiresTransport'] == true || s['requires_transport'] == 1 || chargeType == 'TRANSPORT';
+    if (reqTransport && !widget.student.transportRequired) {
+      return false;
+    }
+    return true;
+  }
+
   @override
   Widget build(BuildContext context) {
     final structuresAsync = ref.watch(feeStructuresProvider);
@@ -74,33 +104,36 @@ class _StudentFinanceAssignmentFieldsState extends ConsumerState<StudentFinanceA
           loading: () => const LinearProgressIndicator(),
           error: (_, __) => const SizedBox.shrink(),
           data: (structures) {
-            final matching = structures.where((s) {
-              final sClass = '${s['className'] ?? s['class_name'] ?? ''}'.trim().toLowerCase();
-              final sType = '${s['studentType'] ?? s['student_type'] ?? ''}'.trim().toUpperCase();
-              if (sClass.isNotEmpty && sClass != widget.student.className.trim().toLowerCase()) {
-                return false;
-              }
-              if (sType.isNotEmpty && sType != widget.student.studentType.trim().toUpperCase()) {
-                return false;
-              }
-              return true;
-            }).toList();
-            final visible = matching.isNotEmpty ? matching : structures;
+            final matching = structures.where(_matchesStudentStructure).toList();
+            final visible = matching.isNotEmpty
+                ? matching
+                : structures.where((s) => '${s['status'] ?? 'ACTIVE'}'.toUpperCase() == 'ACTIVE').toList();
             if (visible.isEmpty) return const SizedBox.shrink();
-            return Wrap(
-              spacing: 8,
-              runSpacing: 8,
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (final s in visible)
-                  ActionChip(
-                    label: Text(
-                      context.l10n.sfafStructureChip(
-                        '${s['name'] ?? context.l10n.sfafFeeFallback}',
-                        '${s['amount_tzs'] ?? s['amountTzs'] ?? ''}',
-                      ),
+                if (matching.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => _applyAllMatching(matching),
+                      icon: const Icon(Icons.auto_fix_high_outlined, size: 18),
+                      label: Text('Load All Matching Plans (${matching.length})'),
                     ),
-                    onPressed: () => _applyStructure(s),
                   ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final s in visible)
+                      ActionChip(
+                        label: Text(
+                          '${s['name'] ?? context.l10n.sfafFeeFallback} · TZS ${s['amount_tzs'] ?? s['amountTzs'] ?? 0} (${s['installmentCount'] ?? s['installment_count'] ?? 1} inst)',
+                        ),
+                        onPressed: () => _applyStructure(s),
+                      ),
+                  ],
+                ),
               ],
             );
           },
@@ -108,6 +141,7 @@ class _StudentFinanceAssignmentFieldsState extends ConsumerState<StudentFinanceA
         const SizedBox(height: AppSpacing.lg),
         for (var i = 0; i < _charges.length; i++) ...[
           _ChargeEditor(
+            key: ValueKey('charge-editor-${_charges[i].draftKey}'),
             charge: _charges[i],
             onChanged: () {
               setState(_emit);
@@ -137,37 +171,63 @@ class _StudentFinanceAssignmentFieldsState extends ConsumerState<StudentFinanceA
     );
   }
 
+  _FeeChargeDraft _draftFromStructure(Map<String, dynamic> structure) {
+    final amount = double.tryParse('${structure['amount_tzs'] ?? structure['amountTzs'] ?? 0}') ?? 0;
+    final instCount = (int.tryParse('${structure['installmentCount'] ?? structure['installment_count'] ?? 1}') ?? 1)
+        .clamp(1, 12);
+    final rawInstallments = (structure['installments'] as List<dynamic>? ?? const [])
+        .whereType<Map>()
+        .map(
+          (m) => _InstallmentDraft(
+            label: '${m['label'] ?? 'Installment'}',
+            amount: double.tryParse('${m['amount'] ?? m['amountTzs'] ?? 0}') ?? 0,
+            dueDate: '${m['dueDate'] ?? DateTime.now().add(const Duration(days: 15)).toIso8601String().substring(0, 10)}',
+          ),
+        )
+        .where((i) => i.amount > 0)
+        .toList();
+
+    final count = rawInstallments.isNotEmpty ? rawInstallments.length : instCount;
+    final draft = _FeeChargeDraft.installment(
+      label: structure['name'] as String? ?? context.l10n.sfafTuition,
+      total: amount,
+      installmentCount: count,
+      feeStructureId: structure['id'] as String?,
+      termLabel: structure['term_label'] as String? ?? structure['termLabel'] as String?,
+      feeCategory: '${structure['chargeType'] ?? structure['charge_type'] ?? 'TUITION'}'.toUpperCase(),
+      chargeTypeOverride: count > 1 ? 'INSTALLMENT' : 'TERM',
+    );
+    if (rawInstallments.isNotEmpty) {
+      draft.installments
+        ..clear()
+        ..addAll(rawInstallments);
+    }
+    return draft;
+  }
+
+  void _applyAllMatching(List<Map<String, dynamic>> matching) {
+    setState(() {
+      _charges.clear();
+      for (final s in matching) {
+        final amount = double.tryParse('${s['amount_tzs'] ?? s['amountTzs'] ?? 0}') ?? 0;
+        if (amount <= 0) continue;
+        _charges.add(_draftFromStructure(s));
+      }
+      if (_charges.isEmpty) {
+        _charges.add(_FeeChargeDraft.installment());
+      }
+      _emit();
+    });
+  }
+
   void _applyStructure(Map<String, dynamic> structure) {
     final amount = double.tryParse('${structure['amount_tzs'] ?? structure['amountTzs'] ?? 0}') ?? 0;
     if (amount <= 0) return;
     setState(() {
-      final draft = _FeeChargeDraft.installment(
-        label: structure['name'] as String? ?? context.l10n.sfafTuition,
-        total: amount,
-        feeStructureId: structure['id'] as String?,
-        termLabel: structure['term_label'] as String? ?? structure['termLabel'] as String?,
-      );
+      final draft = _draftFromStructure(structure);
       _charges
         ..clear()
         ..add(draft);
-      if (widget.student.transportRequired) {
-        _charges.add(
-          _FeeChargeDraft.term(
-            label: context.l10n.sfafTransportFee,
-            amount: amount * 0.08,
-            term: context.l10n.sfafTerm1,
-          ),
-        );
-      }
-      if (widget.student.studentType == 'BOARDING') {
-        _charges.add(
-          _FeeChargeDraft.term(
-            label: context.l10n.sfafBoardingFee,
-            amount: amount * 0.15,
-            term: context.l10n.sfafTerm1,
-          ),
-        );
-      }
       _emit();
     });
   }
@@ -224,7 +284,7 @@ class _StudentInfoCard extends StatelessWidget {
 }
 
 class _ChargeEditor extends StatelessWidget {
-  const _ChargeEditor({required this.charge, required this.onChanged, this.onRemove});
+  const _ChargeEditor({super.key, required this.charge, required this.onChanged, this.onRemove});
   final _FeeChargeDraft charge;
   final VoidCallback onChanged;
   final VoidCallback? onRemove;
@@ -354,6 +414,8 @@ class _ChargeEditor extends StatelessWidget {
 }
 
 class _FeeChargeDraft {
+  static int _nextDraftId = 0;
+
   _FeeChargeDraft({
     required this.chargeType,
     required this.label,
@@ -361,41 +423,36 @@ class _FeeChargeDraft {
     required this.installmentCount,
     this.termLabel,
     this.feeStructureId,
-  });
+    this.feeCategory,
+  }) : draftKey = ++_nextDraftId;
 
+  final int draftKey;
   String chargeType;
   String label;
   double totalAmount;
   int installmentCount;
   String? termLabel;
   String? feeStructureId;
+  String? feeCategory;
   List<_InstallmentDraft> installments = [];
 
   factory _FeeChargeDraft.installment({
     String label = 'Tuition',
     double total = 0,
+    int installmentCount = 3,
     String? feeStructureId,
     String? termLabel,
+    String? feeCategory,
+    String chargeTypeOverride = 'INSTALLMENT',
   }) {
     final draft = _FeeChargeDraft(
-      chargeType: 'INSTALLMENT',
+      chargeType: chargeTypeOverride,
       label: label,
       totalAmount: total,
-      installmentCount: 3,
+      installmentCount: installmentCount,
       feeStructureId: feeStructureId,
       termLabel: termLabel,
-    );
-    draft.rebuildInstallments();
-    return draft;
-  }
-
-  factory _FeeChargeDraft.term({required String label, required double amount, required String term}) {
-    final draft = _FeeChargeDraft(
-      chargeType: 'TERM',
-      label: label,
-      totalAmount: amount,
-      installmentCount: 1,
-      termLabel: term,
+      feeCategory: feeCategory,
     );
     draft.rebuildInstallments();
     return draft;
@@ -435,8 +492,10 @@ class _FeeChargeDraft {
   Map<String, dynamic> toJson() {
     if (label.trim().isEmpty || totalAmount <= 0 || installments.isEmpty) return {};
     return {
+      if (feeStructureId != null) 'id': feeStructureId,
       'label': label.trim(),
       'chargeType': chargeType,
+      if (feeCategory != null) 'feeCategory': feeCategory,
       if (termLabel != null && termLabel!.isNotEmpty) 'termLabel': termLabel,
       if (feeStructureId != null) 'feeStructureId': feeStructureId,
       'totalAmount': totalAmount,

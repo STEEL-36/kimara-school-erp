@@ -56,6 +56,9 @@ class ApiTestHarness {
   Future<ApiResponse> post(String path, {String? token, Map<String, dynamic>? body}) =>
       _request('POST', path, token: token, body: body);
 
+  Future<ApiResponse> patch(String path, {String? token, Map<String, dynamic>? body}) =>
+      _request('PATCH', path, token: token, body: body);
+
   Future<ApiResponse> _request(
     String method,
     String path, {

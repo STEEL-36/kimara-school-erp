@@ -6,6 +6,7 @@ import 'package:school_erp_server/src/repositories/catalog_store.dart';
 import 'package:school_erp_server/src/repositories/school_config_repository.dart';
 import 'package:school_erp_server/src/repositories/user_repository.dart';
 import 'package:school_erp_server/src/services/fee_billing_service.dart';
+import 'package:school_erp_server/src/services/fee_structure_helper.dart';
 import 'package:school_erp_server/src/services/head_boarding_service.dart';
 import 'package:school_erp_server/src/services/head_driver_service.dart';
 import 'package:school_erp_server/src/services/hr_service.dart';
@@ -647,30 +648,22 @@ class StudentBatchService {
     }
 
     final cls = (data['className'] ?? '').trim().toLowerCase();
-    final stType = _normalizeStudentType(data['studentType'] ?? '').toLowerCase();
+    final stType = FeeStructureHelper.normalizeStudentType(_normalizeStudentType(data['studentType'] ?? ''));
+    final transportRequired = _parseYesNo(data['transportRequired'] ?? '');
     final matched = <Map<String, dynamic>>[];
 
-    for (final s in schoolFeeStructures) {
-      final status = '${s['status'] ?? 'ACTIVE'}'.toUpperCase();
-      if (status != 'ACTIVE') continue;
-      final sCls = '${s['class_name'] ?? s['className'] ?? ''}'.trim().toLowerCase();
-      final sType = '${s['student_type'] ?? s['studentType'] ?? ''}'.trim().toLowerCase();
+    for (final rawStructure in schoolFeeStructures) {
+      final s = FeeStructureHelper.normalizeStructure(rawStructure);
+      if (s['status'] != 'ACTIVE') continue;
+      final sCls = '${s['className'] ?? ''}'.trim().toLowerCase();
+      final sType = FeeStructureHelper.normalizeStudentType(s['studentType'] as String?);
       if (sCls.isNotEmpty && sCls != cls) continue;
       if (sType.isNotEmpty && sType != stType) continue;
-      final amt = double.tryParse('${s['amount_tzs'] ?? s['amountTzs'] ?? 0}') ?? 0;
+      final reqTransport = FeeStructureHelper.parseBool(s['requiresTransport']);
+      if (reqTransport && !transportRequired) continue;
+      final amt = FeeStructureHelper.parseDouble(s['amountTzs']);
       if (amt <= 0) continue;
-      final label = '${s['name'] ?? 'School Fee'}';
-      final term = '${s['term_label'] ?? s['termLabel'] ?? 'Term I'}';
-      matched.add({
-        'feeStructureId': s['id'],
-        'label': label,
-        'chargeType': 'TERM',
-        'termLabel': term,
-        'totalAmount': amt,
-        'installments': [
-          {'label': '$label ($term)', 'amount': amt, 'dueDate': dueDate},
-        ],
-      });
+      matched.add(FeeStructureHelper.toStudentFeeCharge(s));
     }
     return matched;
   }

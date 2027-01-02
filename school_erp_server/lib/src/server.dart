@@ -1626,11 +1626,19 @@ class SchoolErpServer {
                 ),
               _ => throw ArgumentError('Invalid area'),
             };
-            if (area == 'finance' && _feeBillingService is FeeBillingService) {
-              await (_feeBillingService as FeeBillingService).createInvoicesForStudentCharges(
-                studentId: studentId,
-                feeCharges: updated.assignedFeeCharges,
-              );
+            if (area == 'finance') {
+              final billing = _feeBillingService;
+              if (billing is FeeBillingService) {
+                await billing.createInvoicesForStudentCharges(
+                  studentId: studentId,
+                  feeCharges: updated.assignedFeeCharges,
+                );
+              } else if (billing is InMemoryFeeBillingService) {
+                await billing.createInvoicesForStudentCharges(
+                  studentId: studentId,
+                  feeCharges: updated.assignedFeeCharges,
+                );
+              }
             }
             await _recordAuditEvent(
               actorUserId: tenant.userId,
@@ -2762,6 +2770,12 @@ class SchoolErpServer {
           }
           final body = await utf8.decoder.bind(request).join();
           final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
+          final installmentCount = ((data['installmentCount'] as num?)?.round() ?? 1).clamp(1, 12);
+          final chargeType = data['chargeType'] as String? ?? 'TUITION';
+          final requiresTransport = data['requiresTransport'] == true || chargeType.toUpperCase() == 'TRANSPORT';
+          final installments = data['installments'] as List<dynamic>?;
+          final firstDueDate = data['firstDueDate'] as String?;
+          final intervalDays = (data['intervalDays'] as num?)?.round() ?? 90;
           final saved = billing is FeeBillingService
               ? await billing.saveFeeStructure(
                   schoolId: tenant.activeSchoolId,
@@ -2770,6 +2784,12 @@ class SchoolErpServer {
                   termLabel: data['termLabel'] as String? ?? 'Term I',
                   className: data['className'] as String?,
                   studentType: data['studentType'] as String?,
+                  chargeType: chargeType,
+                  installmentCount: installmentCount,
+                  requiresTransport: requiresTransport,
+                  installments: installments,
+                  firstDueDate: firstDueDate,
+                  intervalDays: intervalDays,
                 )
               : await (billing as InMemoryFeeBillingService).saveFeeStructure(
                   schoolId: tenant.activeSchoolId,
@@ -2778,8 +2798,72 @@ class SchoolErpServer {
                   termLabel: data['termLabel'] as String? ?? 'Term I',
                   className: data['className'] as String?,
                   studentType: data['studentType'] as String?,
+                  chargeType: chargeType,
+                  installmentCount: installmentCount,
+                  requiresTransport: requiresTransport,
+                  installments: installments,
+                  firstDueDate: firstDueDate,
+                  intervalDays: intervalDays,
                 );
           _writeJson(request.response, HttpStatus.created, saved);
+          return;
+        }
+        if (path.startsWith('/api/v1/finance/fee-structures/') && (method == 'PATCH' || method == 'PUT')) {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canManageFeeStructuresAndWaivers(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/Admin role required'});
+            return;
+          }
+          final billing = _feeBillingService;
+          if (billing == null) {
+            _writeJson(request.response, HttpStatus.serviceUnavailable, {'error': 'Billing not available'});
+            return;
+          }
+          final structureId = path.substring('/api/v1/finance/fee-structures/'.length).trim();
+          final body = await utf8.decoder.bind(request).join();
+          final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
+          final updated = billing is FeeBillingService
+              ? await billing.updateFeeStructure(
+                  schoolId: tenant.activeSchoolId,
+                  id: structureId,
+                  name: data['name'] as String?,
+                  amountTzs: (data['amountTzs'] as num?)?.toDouble(),
+                  termLabel: data['termLabel'] as String?,
+                  className: data['className'] as String?,
+                  studentType: data['studentType'] as String?,
+                  chargeType: data['chargeType'] as String?,
+                  installmentCount: (data['installmentCount'] as num?)?.round(),
+                  requiresTransport: data['requiresTransport'] as bool?,
+                  installments: data['installments'] as List<dynamic>?,
+                  firstDueDate: data['firstDueDate'] as String?,
+                  intervalDays: (data['intervalDays'] as num?)?.round() ?? 90,
+                  status: data['status'] as String?,
+                )
+              : await (billing as InMemoryFeeBillingService).updateFeeStructure(
+                  schoolId: tenant.activeSchoolId,
+                  id: structureId,
+                  name: data['name'] as String?,
+                  amountTzs: (data['amountTzs'] as num?)?.toDouble(),
+                  termLabel: data['termLabel'] as String?,
+                  className: data['className'] as String?,
+                  studentType: data['studentType'] as String?,
+                  chargeType: data['chargeType'] as String?,
+                  installmentCount: (data['installmentCount'] as num?)?.round(),
+                  requiresTransport: data['requiresTransport'] as bool?,
+                  installments: data['installments'] as List<dynamic>?,
+                  firstDueDate: data['firstDueDate'] as String?,
+                  intervalDays: (data['intervalDays'] as num?)?.round() ?? 90,
+                  status: data['status'] as String?,
+                );
+          if (updated == null) {
+            _writeJson(request.response, HttpStatus.notFound, {'error': 'Fee structure not found'});
+            return;
+          }
+          _writeJson(request.response, HttpStatus.ok, updated);
           return;
         }
         if (path == '/api/v1/finance/billing-runs' && method == 'POST') {
