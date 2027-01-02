@@ -51,6 +51,10 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set strong REDIS_PASSWORD}
       JWT_SECRET: ${JWT_SECRET:?Set random 32+ char JWT_SECRET}
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?Set explicit HTTPS origins}
+      RODSMS_API_KEY: ${RODSMS_API_KEY:-}
+      RODSMS_READ_API_KEY: ${RODSMS_READ_API_KEY:-}
+      RODSMS_BASE_URL: ${RODSMS_BASE_URL:-https://www.rodsms.com/api/v1}
+      RODSMS_SENDER_ID: ${RODSMS_SENDER_ID:-}
       STRUCTURED_LOGS: "true"
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health/ready"]

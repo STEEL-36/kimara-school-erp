@@ -27,6 +27,7 @@ import 'package:school_erp_server/src/http/communication_center_routes.dart';
 import 'package:school_erp_server/src/http/timetable_routes.dart';
 import 'package:school_erp_server/src/http/hr_routes.dart';
 import 'package:school_erp_server/src/http/automation_routes.dart';
+import 'package:school_erp_server/src/http/sms_routes.dart';
 import 'package:school_erp_server/src/services/automation_service.dart';
 import 'package:school_erp_server/src/automation/automation_event_bus.dart';
 import 'package:school_erp_server/src/models/automation_models.dart';
@@ -409,6 +410,12 @@ class SchoolErpServer {
     rbac: _rbac,
     resolveTenant: _resolveTenant,
     writeJson: _writeJson,
+  );
+  late final SmsRoutes _smsRoutes = SmsRoutes(
+    resolveTenant: _resolveTenant,
+    getDelivery: () => _messageDelivery,
+    writeJson: _writeJson,
+    recordAudit: _recordAuditEvent,
   );
   RealtimeHub? _realtimeHub;
   late final TenantResolutionService _tenantResolutionService =
@@ -3756,6 +3763,9 @@ class SchoolErpServer {
           return;
         }
         if (await _moduleRoutes.handle(request)) {
+          return;
+        }
+        if (await _smsRoutes.handle(request)) {
           return;
         }
 

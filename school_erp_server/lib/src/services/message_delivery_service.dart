@@ -5,6 +5,7 @@ import 'package:dotenv/dotenv.dart';
 import 'package:mailer/mailer.dart' as mailer;
 import 'package:mailer/smtp_server.dart';
 import 'package:school_erp_server/src/database/mysql_database.dart';
+import 'package:school_erp_server/src/services/rodsms_client.dart';
 
 typedef HttpJsonPost = Future<({int statusCode, String body})> Function(
   Uri uri,
@@ -72,14 +73,19 @@ class MessageDeliveryService {
     MysqlDatabase? db,
     PushDeviceTokenStore? deviceTokens,
     HttpJsonPost? httpPost,
+    RodSmsClient? rodSmsClient,
   })  : _db = db,
         deviceTokens = deviceTokens ?? PushDeviceTokenStore(db: db),
-        _httpPost = httpPost ?? _defaultHttpPost;
+        _httpPost = httpPost ?? _defaultHttpPost,
+        _rodSms = rodSmsClient ?? RodSmsClient.fromEnv(_env);
 
   final DotEnv _env;
   final MysqlDatabase? _db;
   final PushDeviceTokenStore deviceTokens;
   final HttpJsonPost _httpPost;
+  final RodSmsClient _rodSms;
+
+  RodSmsClient get rodSms => _rodSms;
 
   Future<Map<String, dynamic>> send({
     required String schoolId,
@@ -92,7 +98,8 @@ class MessageDeliveryService {
     final id = 'msg-${DateTime.now().millisecondsSinceEpoch}';
     final normalizedChannel = channel.toUpperCase();
     final smtpConfigured = (_env['SMTP_HOST'] ?? '').isNotEmpty;
-    final smsConfigured = (_env['SMS_PROVIDER_URL'] ?? _env['SMS_API_KEY'] ?? '').isNotEmpty;
+    final rodSmsConfigured = _rodSms.config.isConfigured;
+    final legacySmsConfigured = (_env['SMS_PROVIDER_URL'] ?? _env['SMS_API_KEY'] ?? '').isNotEmpty;
     final fcmV1Configured =
         (_env['FCM_PROJECT_ID'] ?? '').isNotEmpty && (_env['FCM_ACCESS_TOKEN'] ?? '').isNotEmpty;
     final fcmLegacyConfigured = (_env['FCM_SERVER_KEY'] ?? '').isNotEmpty;
@@ -100,7 +107,9 @@ class MessageDeliveryService {
     String provider;
     if (normalizedChannel == 'EMAIL' && smtpConfigured) {
       provider = 'smtp';
-    } else if (normalizedChannel == 'SMS' && smsConfigured) {
+    } else if (normalizedChannel == 'SMS' && rodSmsConfigured) {
+      provider = 'rodsms';
+    } else if (normalizedChannel == 'SMS' && legacySmsConfigured) {
       provider = 'sms-api';
     } else if ((normalizedChannel == 'PUSH' || normalizedChannel == 'FCM') &&
         (fcmV1Configured || fcmLegacyConfigured)) {
@@ -111,10 +120,27 @@ class MessageDeliveryService {
 
     var status = 'SENT';
     String? error;
+    RodSmsSendResult? rodResult;
 
     try {
       if (provider == 'smtp') {
         await _sendSmtp(recipient: recipient, subject: subject, body: body);
+      } else if (provider == 'rodsms') {
+        final messageText = body.trim().isNotEmpty ? body : subject;
+        final senderOverride = data['senderId']?.toString().trim();
+        rodResult = await _rodSms.sendMessage(
+          recipient: recipient,
+          message: messageText,
+          senderId: (senderOverride != null && senderOverride.isNotEmpty) ? senderOverride : null,
+          smsType: '${data['smsType'] ?? 'transactional'}',
+          scheduledAt: data['scheduledAt']?.toString(),
+          idempotencyKey: data['idempotencyKey']?.toString().trim().isNotEmpty == true
+              ? data['idempotencyKey'].toString().trim()
+              : 'erp-msg-$id',
+          requestId: id,
+        );
+        // 202 Accepted means QUEUED, never delivered.
+        status = 'QUEUED';
       } else if (provider == 'sms-api') {
         await _sendSms(recipient: recipient, body: body);
       } else if (provider == 'fcm-v1') {
@@ -150,7 +176,94 @@ class MessageDeliveryService {
       );
     }
 
-    return {'id': id, 'status': status, 'provider': provider, if (error != null) 'error': error};
+    return {
+      'id': id,
+      'status': status,
+      'provider': provider,
+      if (rodResult != null) 'providerMessageId': rodResult.id,
+      if (rodResult != null) 'submissionStatus': rodResult.submissionStatus,
+      if (rodResult != null) 'deliveryStatus': rodResult.deliveryStatus,
+      if (rodResult != null) 'estimatedSegments': rodResult.estimatedSegments,
+      if (rodResult != null) 'reservedCredits': rodResult.reservedCredits,
+      if (rodResult?.requestId != null) 'requestId': rodResult!.requestId,
+      if (error != null) 'error': error,
+    };
+  }
+
+  /// Sends a bulk SMS broadcast via RodSMS (chunking cleanly at max 1000 per request).
+  Future<Map<String, dynamic>> sendBulkSms({
+    required String schoolId,
+    required List<String> recipients,
+    required String message,
+    String? senderId,
+    String smsType = 'promotional',
+    String? scheduledAt,
+    String? idempotencyKey,
+  }) async {
+    final cleanRecipients = recipients
+        .map(RodSmsClient.normalizeRecipient)
+        .where((r) => r.isNotEmpty)
+        .toSet()
+        .toList();
+    if (cleanRecipients.isEmpty) {
+      throw ArgumentError('At least one valid phone recipient is required');
+    }
+
+    final batchId = (idempotencyKey != null && idempotencyKey.trim().isNotEmpty)
+        ? idempotencyKey.trim()
+        : RodSmsClient.generateIdempotencyKey('erp-bulk');
+
+    if (!_rodSms.config.isConfigured) {
+      stdout.writeln('[MessageDelivery:BULK_SMS] ${cleanRecipients.length} recipients | ${message.length} chars');
+      return {
+        'provider': 'log',
+        'status': 'SENT',
+        'recipientCount': cleanRecipients.length,
+        'campaigns': const <Map<String, dynamic>>[],
+      };
+    }
+
+    final campaigns = <Map<String, dynamic>>[];
+    var totalQueued = 0;
+    for (var start = 0, chunkIdx = 0; start < cleanRecipients.length; start += 1000, chunkIdx++) {
+      final end = (start + 1000 > cleanRecipients.length) ? cleanRecipients.length : start + 1000;
+      final chunk = cleanRecipients.sublist(start, end);
+      final result = await _rodSms.sendBulkMessages(
+        recipients: chunk,
+        message: message,
+        senderId: senderId,
+        smsType: smsType,
+        scheduledAt: scheduledAt,
+        idempotencyKey: '$batchId-c$chunkIdx',
+        requestId: '$batchId-c$chunkIdx',
+      );
+      totalQueued += result.recipientCount;
+      campaigns.add(result.toJson());
+    }
+
+    if (_db != null) {
+      final conn = await _db.connection();
+      await conn.execute(
+        '''
+        INSERT INTO message_deliveries (id, school_id, channel, recipient, subject, body, status, provider, error_message, created_at, sent_at)
+        VALUES (:id, :schoolId, 'SMS', :recipient, 'Bulk SMS Broadcast', :body, 'QUEUED', 'rodsms', NULL, NOW(), NULL)
+        ''',
+        {
+          'id': batchId.length > 36 ? batchId.substring(0, 36) : batchId,
+          'schoolId': schoolId,
+          'recipient': 'bulk:${cleanRecipients.length}',
+          'body': message,
+        },
+      );
+    }
+
+    return {
+      'provider': 'rodsms',
+      'status': 'QUEUED',
+      'deliveryStatus': 'not_available',
+      'recipientCount': totalQueued,
+      'campaigns': campaigns,
+    };
   }
 
   /// Retries previously FAILED deliveries in `message_deliveries` and returns count newly delivered.
@@ -178,24 +291,51 @@ class MessageDeliveryService {
       try {
         if (channel == 'EMAIL' && (_env['SMTP_HOST'] ?? '').isNotEmpty) {
           await _sendSmtp(recipient: recipient, subject: subject, body: body);
+          await conn.execute(
+            "UPDATE message_deliveries SET status = 'SENT', error_message = NULL, sent_at = NOW() WHERE id = :id",
+            {'id': id},
+          );
+          recovered++;
+        } else if (channel == 'SMS' && _rodSms.config.isConfigured) {
+          await _rodSms.sendMessage(
+            recipient: recipient,
+            message: body.trim().isNotEmpty ? body : subject,
+            idempotencyKey: 'erp-retry-$id',
+            requestId: 'retry-$id',
+          );
+          await conn.execute(
+            "UPDATE message_deliveries SET status = 'QUEUED', provider = 'rodsms', error_message = NULL WHERE id = :id",
+            {'id': id},
+          );
+          recovered++;
         } else if (channel == 'SMS' &&
             (_env['SMS_PROVIDER_URL'] ?? _env['SMS_API_KEY'] ?? '').isNotEmpty) {
           await _sendSms(recipient: recipient, body: body);
+          await conn.execute(
+            "UPDATE message_deliveries SET status = 'SENT', error_message = NULL, sent_at = NOW() WHERE id = :id",
+            {'id': id},
+          );
+          recovered++;
         } else if ((channel == 'PUSH' || channel == 'FCM') &&
             (_env['FCM_PROJECT_ID'] ?? '').isNotEmpty &&
             (_env['FCM_ACCESS_TOKEN'] ?? '').isNotEmpty) {
           await _sendFcmV1(token: recipient, title: subject, body: body, data: const {});
+          await conn.execute(
+            "UPDATE message_deliveries SET status = 'SENT', error_message = NULL, sent_at = NOW() WHERE id = :id",
+            {'id': id},
+          );
+          recovered++;
         } else if ((channel == 'PUSH' || channel == 'FCM') &&
             (_env['FCM_SERVER_KEY'] ?? '').isNotEmpty) {
           await _sendFcmLegacy(token: recipient, title: subject, body: body, data: const {});
+          await conn.execute(
+            "UPDATE message_deliveries SET status = 'SENT', error_message = NULL, sent_at = NOW() WHERE id = :id",
+            {'id': id},
+          );
+          recovered++;
         } else {
           continue;
         }
-        await conn.execute(
-          "UPDATE message_deliveries SET status = 'SENT', error_message = NULL, sent_at = NOW() WHERE id = :id",
-          {'id': id},
-        );
-        recovered++;
       } catch (e) {
         await conn.execute(
           'UPDATE message_deliveries SET error_message = :err WHERE id = :id',
