@@ -1,5 +1,10 @@
+import 'dart:io';
+
 import 'package:school_erp_server/src/models/communication_item.dart';
 import 'package:school_erp_server/src/models/erp_role.dart';
+import 'package:school_erp_server/src/testing/test_fixtures.dart';
+
+import 'helpers/api_test_harness.dart';
 import 'package:school_erp_server/src/repositories/communication_center_repository.dart';
 import 'package:school_erp_server/src/repositories/hr_repository.dart';
 import 'package:school_erp_server/src/repositories/user_repository.dart';
@@ -117,6 +122,34 @@ void main() {
       expect(await userMgmt.listEmployeesPendingProfile('sch-test'), isEmpty);
       final resolvedAlert = await commRepo.getById('hr-pending-emp-${emp['id']}');
       expect(resolvedAlert?.status, 'APPROVED');
+    });
+
+    test('Headmaster can manually create HR employee via POST /api/v1/hr/employees and bad input returns 400', () async {
+      final api = await ApiTestHarness.start();
+      final hmToken = await api.login(TestFixtures.headmasterAEmail);
+
+      final missingName = await api.post(
+        '/api/v1/hr/employees',
+        token: hmToken,
+        body: {'email': 'no.name@kimara.tz', 'roleId': 'subjectTeacher'},
+      );
+      expect(missingName.status, HttpStatus.badRequest);
+      expect(missingName.json?['error'], contains('firstName'));
+
+      final created = await api.post(
+        '/api/v1/hr/employees',
+        token: hmToken,
+        body: {
+          'firstName': 'Asha',
+          'lastName': 'Mwalimu',
+          'email': 'asha.teacher@kimara.tz',
+          'phone': '0712888999',
+          'roleId': 'subjectTeacher',
+        },
+      );
+      expect(created.status, HttpStatus.created);
+      expect(created.json?['fullName'], 'Asha Mwalimu');
+      expect(created.json?['hireDate'], isNotEmpty);
     });
   });
 }

@@ -147,11 +147,20 @@ class HrRoutes {
         writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
         return true;
       }
-      writeJson(
-        request.response,
-        HttpStatus.created,
-        await service.createEmployee(schoolId, await _readBody(request)),
-      );
+      try {
+        final body = await _readBody(request);
+        writeJson(
+          request.response,
+          HttpStatus.created,
+          await service.createEmployee(schoolId, {
+            ...body,
+            'actorUserId': tenant.userId,
+            'actorRole': tenant.activeRole.name,
+          }),
+        );
+      } catch (e) {
+        writeJson(request.response, HttpStatus.badRequest, {'error': _errorMessage(e)});
+      }
       return true;
     }
 
@@ -180,11 +189,15 @@ class HrRoutes {
         writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
         return true;
       }
-      writeJson(
-        request.response,
-        HttpStatus.ok,
-        await service.updateEmployee(employeeMatch.group(1)!, await _readBody(request)),
-      );
+      try {
+        writeJson(
+          request.response,
+          HttpStatus.ok,
+          await service.updateEmployee(employeeMatch.group(1)!, await _readBody(request)),
+        );
+      } catch (e) {
+        writeJson(request.response, HttpStatus.badRequest, {'error': _errorMessage(e)});
+      }
       return true;
     }
 

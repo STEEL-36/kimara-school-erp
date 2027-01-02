@@ -165,14 +165,29 @@ class HrService {
     _validateNationalId(body);
     _validateDrivingLicense(body);
     final normalizedBody = _normalizeDrivingLicense(_normalizeNationalId(body));
+    final firstName = (normalizedBody['firstName'] as String? ?? '').trim();
+    final lastName = (normalizedBody['lastName'] as String? ?? '').trim();
+    if (firstName.isEmpty || lastName.isEmpty) {
+      throw ArgumentError('firstName and lastName are required');
+    }
     var employeeNumber = normalizedBody['employeeNumber'] as String? ?? '';
     if (employeeNumber.isEmpty) {
       employeeNumber = await nextEmployeeNumber(schoolId);
     }
+    final hireDate = (normalizedBody['hireDate'] as String? ?? '').trim().isNotEmpty
+        ? (normalizedBody['hireDate'] as String).trim()
+        : DateTime.now().toUtc().toIso8601String().substring(0, 10);
+    final gender = (normalizedBody['gender'] as String? ?? '').trim().isNotEmpty
+        ? (normalizedBody['gender'] as String).trim()
+        : 'MALE';
     final rawEmp = Employee.fromBody(
       schoolId,
       {
         ...normalizedBody,
+        'firstName': firstName,
+        'lastName': lastName,
+        'gender': gender,
+        'hireDate': hireDate,
         'employeeNumber': employeeNumber,
         'profile': {
           if (normalizedBody['profile'] is Map) ...Map<String, dynamic>.from(normalizedBody['profile'] as Map),

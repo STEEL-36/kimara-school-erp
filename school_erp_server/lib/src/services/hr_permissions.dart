@@ -7,9 +7,14 @@ class HrPermissions {
 
   bool canAccess(ErpRole role) => _rbac.canAccessHr(role);
 
-  /// HR officers register employee records; school admin assigns logins separately.
+  /// HR officers, Headmasters, and School Admins can register/update employee records;
+  /// login credential assignment remains controlled by `canAssignStaffProfiles`.
   bool canManageEmployees(ErpRole role) =>
       role == ErpRole.superAdmin ||
+      role == ErpRole.administration ||
+      role == ErpRole.headmaster ||
+      role == ErpRole.headmasterLower ||
+      role == ErpRole.headmasterSecondary ||
       role == ErpRole.hrStaff ||
       role == ErpRole.accountsStaff ||
       role == ErpRole.chiefAccountant ||

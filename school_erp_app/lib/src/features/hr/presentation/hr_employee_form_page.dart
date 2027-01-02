@@ -595,7 +595,15 @@ class _HrEmployeeFormPageState extends ConsumerState<HrEmployeeFormPage> with Si
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!(_formKey.currentState?.validate() ?? false)) {
+      if (_firstName.text.trim().isEmpty || _lastName.text.trim().isEmpty) {
+        _tabs.animateTo(0);
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.requiredField)),
+      );
+      return;
+    }
     setState(() => _saving = true);
     try {
       final repo = ref.read(hrRepositoryProvider);
@@ -993,12 +1001,33 @@ class _HrEmployeeFormPageState extends ConsumerState<HrEmployeeFormPage> with Si
     TextFormField(controller: _fingerprintId, decoration: InputDecoration(labelText: context.l10n.hrfFingerprintIdLabel)),
   ]);
 
-  Widget _scroll(List<Widget> children) => ListView(
-        padding: AppSpacing.page,
-        children: children
-            .expand((w) => [w, const SizedBox(height: AppSpacing.md)])
-            .toList(),
+  Widget _scroll(List<Widget> children) => _KeepAliveTab(
+        child: ListView(
+          padding: AppSpacing.page,
+          children: children
+              .expand((w) => [w, const SizedBox(height: AppSpacing.md)])
+              .toList(),
+        ),
       );
 
   String? _req(String? v) => (v == null || v.trim().isEmpty) ? context.l10n.requiredField : null;
+}
+
+class _KeepAliveTab extends StatefulWidget {
+  const _KeepAliveTab({required this.child});
+  final Widget child;
+
+  @override
+  State<_KeepAliveTab> createState() => _KeepAliveTabState();
+}
+
+class _KeepAliveTabState extends State<_KeepAliveTab> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
 }
