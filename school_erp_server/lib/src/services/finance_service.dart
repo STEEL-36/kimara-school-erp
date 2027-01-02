@@ -40,14 +40,54 @@ class FinanceService {
     await _assertOpenPeriod!(schoolId, day);
   }
 
-  Future<List<InvoiceSummary>> listInvoices({String? parentUserId, String? schoolId}) {
+  Future<List<InvoiceSummary>> listInvoices({
+    String? parentUserId,
+    String? schoolId,
+    String? query,
+  }) async {
+    final List<InvoiceSummary> raw;
     if (parentUserId != null && parentUserId.isNotEmpty) {
-      return _repository.listInvoicesForParent(parentUserId);
+      raw = await _repository.listInvoicesForParent(parentUserId);
+    } else if (schoolId != null && schoolId.isNotEmpty) {
+      raw = await _repository.listInvoicesForSchool(schoolId);
+    } else {
+      raw = await _repository.listInvoices();
     }
-    if (schoolId != null && schoolId.isNotEmpty) {
-      return _repository.listInvoicesForSchool(schoolId);
+
+    final enriched = <InvoiceSummary>[];
+    final studentCache = <String, dynamic>{};
+    for (final inv in raw) {
+      var item = inv;
+      final needsEnrich = (item.admissionNo == null || item.admissionNo!.isEmpty) ||
+          (item.studentType == null || item.studentType!.isEmpty) ||
+          (item.bankControlNumber == null || item.bankControlNumber!.isEmpty);
+      if (needsEnrich && _students != null && item.studentId.isNotEmpty) {
+        final student = studentCache.containsKey(item.studentId)
+            ? studentCache[item.studentId]
+            : (studentCache[item.studentId] = await _students.getStudent(item.studentId));
+        if (student != null) {
+          item = item.copyWith(
+            admissionNo: (item.admissionNo?.isNotEmpty == true) ? item.admissionNo : student.admissionNo,
+            studentType: (item.studentType?.isNotEmpty == true) ? item.studentType : student.studentType,
+            bankControlNumber: (item.bankControlNumber?.isNotEmpty == true)
+                ? item.bankControlNumber
+                : student.bankControlNumber,
+          );
+        }
+      }
+      enriched.add(item);
     }
-    return _repository.listInvoices();
+
+    final q = (query ?? '').trim().toLowerCase();
+    if (q.isEmpty) return enriched;
+    return enriched.where((inv) {
+      return inv.studentName.toLowerCase().contains(q) ||
+          (inv.admissionNo ?? '').toLowerCase().contains(q) ||
+          inv.invoiceNo.toLowerCase().contains(q) ||
+          (inv.bankControlNumber ?? '').toLowerCase().contains(q) ||
+          (inv.installmentLabel ?? '').toLowerCase().contains(q) ||
+          (inv.feeCategory ?? '').toLowerCase().contains(q);
+    }).toList();
   }
 
   Future<List<Map<String, dynamic>>> listPaymentsForStudent(String studentId) =>

@@ -313,17 +313,7 @@ class InMemoryFinanceRepository implements FinanceRepository {
       final inv = _invoices[idx];
       final newPaid = inv.amountPaid + amount;
       final status = newPaid >= inv.amountDue ? 'PAID' : (newPaid > 0 ? 'PARTIAL' : inv.status);
-      _invoices[idx] = InvoiceSummary(
-        id: inv.id,
-        studentId: inv.studentId,
-        studentName: inv.studentName,
-        invoiceNo: inv.invoiceNo,
-        amountDue: inv.amountDue,
-        amountPaid: newPaid,
-        status: status,
-        bankControlNumber: inv.bankControlNumber,
-        dueDate: inv.dueDate,
-      );
+      _invoices[idx] = inv.copyWith(amountPaid: newPaid, status: status);
     }
 
     await _ensureAccounts(schoolId);
@@ -403,17 +393,7 @@ class InMemoryFinanceRepository implements FinanceRepository {
       final status = newPaid >= inv.amountDue
           ? 'PAID'
           : (newPaid > 0 ? 'PARTIAL' : 'PENDING');
-      _invoices[invIdx] = InvoiceSummary(
-        id: inv.id,
-        studentId: inv.studentId,
-        studentName: inv.studentName,
-        invoiceNo: inv.invoiceNo,
-        amountDue: inv.amountDue,
-        amountPaid: newPaid,
-        status: status,
-        bankControlNumber: inv.bankControlNumber,
-        dueDate: inv.dueDate,
-      );
+      _invoices[invIdx] = inv.copyWith(amountPaid: newPaid, status: status);
     }
 
     final cashAccount = SchoolChartOfAccounts.cashAccountForMethod('${payment['method'] ?? 'CASH'}');
@@ -1147,7 +1127,9 @@ class MysqlFinanceRepository implements FinanceRepository {
       final result = await conn.execute(
         '''
         SELECT i.id, i.student_id, i.invoice_no, i.amount_due, i.amount_paid, i.status,
-               i.due_date, s.bank_control_number,
+               i.due_date, i.fee_category, i.installment_label,
+               s.bank_control_number, s.admission_no,
+               COALESCE(NULLIF(s.student_type, ''), s.boarding_status) AS student_type,
                CONCAT(s.first_name, ' ', s.last_name) AS student_name
         FROM invoices i
         JOIN students s ON s.id = i.student_id
@@ -1180,7 +1162,9 @@ class MysqlFinanceRepository implements FinanceRepository {
       final result = await conn.execute(
         '''
         SELECT i.id, i.student_id, i.invoice_no, i.amount_due, i.amount_paid, i.status,
-               i.due_date, s.bank_control_number,
+               i.due_date, i.fee_category, i.installment_label,
+               s.bank_control_number, s.admission_no,
+               COALESCE(NULLIF(s.student_type, ''), s.boarding_status) AS student_type,
                CONCAT(s.first_name, ' ', s.last_name) AS student_name
         FROM invoices i
         JOIN students s ON s.id = i.student_id
@@ -1215,6 +1199,10 @@ class MysqlFinanceRepository implements FinanceRepository {
         status: data['status'] ?? 'PENDING',
         bankControlNumber: data['bank_control_number']?.toString(),
         dueDate: data['due_date']?.toString(),
+        admissionNo: data['admission_no']?.toString(),
+        studentType: data['student_type']?.toString(),
+        feeCategory: data['fee_category']?.toString(),
+        installmentLabel: data['installment_label']?.toString(),
       );
     }).toList();
   }
@@ -1226,7 +1214,9 @@ class MysqlFinanceRepository implements FinanceRepository {
       final result = await conn.execute(
         '''
         SELECT i.id, i.student_id, i.invoice_no, i.amount_due, i.amount_paid, i.status,
-               i.due_date, s.bank_control_number,
+               i.due_date, i.fee_category, i.installment_label,
+               s.bank_control_number, s.admission_no,
+               COALESCE(NULLIF(s.student_type, ''), s.boarding_status) AS student_type,
                CONCAT(s.first_name, ' ', s.last_name) AS student_name
         FROM invoices i
         JOIN students s ON s.id = i.student_id

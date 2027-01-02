@@ -4,18 +4,21 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:responsive_framework/responsive_framework.dart';
 import 'package:school_erp_app/l10n/app_localizations.dart';
 import 'package:school_erp_app/src/core/auth/auth_session.dart';
 import 'package:school_erp_app/src/core/auth/user_role.dart';
 import 'package:school_erp_app/src/features/authentication/providers/auth_provider.dart';
 import 'package:school_erp_app/src/features/finance/presentation/finance_categories_page.dart';
+import 'package:school_erp_app/src/features/finance/presentation/finance_payment_page.dart';
 import 'package:school_erp_app/src/features/students/domain/student_detail.dart';
 import 'package:school_erp_app/src/features/students/presentation/widgets/student_finance_assignment_fields.dart';
 import 'package:school_erp_app/src/services/network/dio_provider.dart';
 
 class _FakeFeePlanAdapter implements HttpClientAdapter {
   final postedBodies = <Map<String, dynamic>>[];
+  final postedPayments = <Map<String, dynamic>>[];
 
   final List<Map<String, dynamic>> items = [
     {
@@ -97,6 +100,67 @@ class _FakeFeePlanAdapter implements HttpClientAdapter {
       return ResponseBody.fromString(
         jsonEncode(created),
         201,
+        headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+      );
+    }
+    if (options.path == '/api/v1/finance/invoices' && options.method == 'GET') {
+      return ResponseBody.fromString(
+        jsonEncode({
+          'items': [
+            {
+              'id': 'inv-board-1',
+              'studentId': 'st-1',
+              'studentName': 'Asha Hassan',
+              'admissionNo': 'ADM-2026-01',
+              'studentType': 'BOARDING',
+              'invoiceNo': 'INV-2026-0001-P1',
+              'feeCategory': 'BOARDING',
+              'installmentLabel': 'Form I Boarding Tuition — Installment 1/3',
+              'amountDue': 500000,
+              'amountPaid': 0,
+              'dueDate': '2026-02-01',
+              'status': 'PENDING',
+            },
+            {
+              'id': 'inv-day-1',
+              'studentId': 'st-2',
+              'studentName': 'Musa Juma',
+              'admissionNo': 'ADM-2026-02',
+              'studentType': 'DAY_SCHOLAR',
+              'invoiceNo': 'INV-2026-0002-P1',
+              'feeCategory': 'TUITION',
+              'installmentLabel': 'Form I Day Tuition — Installment 1/2',
+              'amountDue': 450000,
+              'amountPaid': 0,
+              'dueDate': '2026-02-01',
+              'status': 'PENDING',
+            },
+            {
+              'id': 'inv-trans-1',
+              'studentId': 'st-2',
+              'studentName': 'Musa Juma',
+              'admissionNo': 'ADM-2026-02',
+              'studentType': 'DAY_SCHOLAR',
+              'invoiceNo': 'INV-2026-0003-P1',
+              'feeCategory': 'TRANSPORT',
+              'installmentLabel': 'Day Scholar Bus Transport — Bus Inst 1/3',
+              'amountDue': 100000,
+              'amountPaid': 0,
+              'dueDate': '2026-02-01',
+              'status': 'PENDING',
+            },
+          ],
+        }),
+        200,
+        headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+      );
+    }
+    if (options.path == '/api/v1/finance/payments' && options.method == 'POST') {
+      final data = Map<String, dynamic>.from(options.data as Map);
+      postedPayments.add(data);
+      return ResponseBody.fromString(
+        jsonEncode({'id': 'pay-101', ...data}),
+        200,
         headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
       );
     }
@@ -249,5 +313,92 @@ void main() {
     expect((capturedCharges[0]['installments'] as List).length, 2);
     expect(capturedCharges[1]['label'], 'Day Scholar Bus Transport');
     expect((capturedCharges[1]['installments'] as List).length, 3);
+  });
+
+  testWidgets('FinancePaymentPage lets Cashier search by name or admission number and pay specific Day/Boarding/Transport installment', (tester) async {
+    tester.view.physicalSize = const Size(1280, 960);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final adapter = _FakeFeePlanAdapter();
+    final dio = Dio(BaseOptions(baseUrl: 'http://localhost'))..httpClientAdapter = adapter;
+    const cashierSession = AuthSession(
+      userId: 'usr-cashier',
+      email: 'cashier@kimara.tz',
+      fullName: 'Front Cashier',
+      roles: {UserRole.cashier},
+      accessToken: 'tok',
+      refreshToken: 'ref',
+      institutionId: 'sch-1',
+      activeRoleCode: 'cashier',
+    );
+
+    final router = GoRouter(
+      initialLocation: '/finance/payments',
+      routes: [
+        GoRoute(
+          path: '/finance/payments',
+          builder: (_, __) => const Scaffold(body: FinancePaymentPage()),
+        ),
+        GoRoute(
+          path: '/finance/receipt/:id',
+          builder: (_, state) => Scaffold(body: Text('Receipt ${state.pathParameters['id']}')),
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          dioProvider.overrideWithValue(dio),
+          authSessionProvider.overrideWith((ref) => cashierSession),
+        ],
+        child: MaterialApp.router(
+          routerConfig: router,
+          supportedLocales: AppLocalizations.supportedLocales,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          builder: (context, inner) => ResponsiveBreakpoints.builder(
+            child: inner!,
+            breakpoints: const [
+              Breakpoint(start: 0, end: 599, name: MOBILE),
+              Breakpoint(start: 600, end: 1023, name: TABLET),
+              Breakpoint(start: 1024, end: 1920, name: DESKTOP),
+              Breakpoint(start: 1921, end: double.infinity, name: '4K'),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Filter by student admission number
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search Student Name or Admission No.'),
+      'ADM-2026-02',
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Musa Juma'), findsWidgets);
+    expect(find.textContaining('Asha Hassan'), findsNothing);
+
+    // Filter to Transport installment only
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Transport'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Bus Inst 1/3'), findsOneWidget);
+    expect(find.textContaining('Day Tuition'), findsNothing);
+
+    // Select transport installment card and enter partial payment amount
+    await tester.tap(find.textContaining('Bus Inst 1/3'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.widgetWithText(TextFormField, 'Amount (TZS)'), '60000');
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.widgetWithText(FilledButton, 'Save & print receipt'));
+    await tester.pumpAndSettle();
+
+    expect(adapter.postedPayments.length, 1);
+    expect(adapter.postedPayments.first['invoiceId'], 'inv-trans-1');
+    expect(adapter.postedPayments.first['amount'], 60000.0);
+    expect(find.text('Receipt inv-trans-1'), findsOneWidget);
   });
 }

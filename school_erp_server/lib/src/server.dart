@@ -2722,9 +2722,10 @@ class SchoolErpServer {
             _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
             return;
           }
+          final query = request.uri.queryParameters['q'];
           final invoices = role == ErpRole.parent
-              ? await _financeService.listInvoices(parentUserId: tenant.userId)
-              : await _financeService.listInvoices(schoolId: tenant.activeSchoolId);
+              ? await _financeService.listInvoices(parentUserId: tenant.userId, query: query)
+              : await _financeService.listInvoices(schoolId: tenant.activeSchoolId, query: query);
           _writeJson(
             request.response,
             HttpStatus.ok,

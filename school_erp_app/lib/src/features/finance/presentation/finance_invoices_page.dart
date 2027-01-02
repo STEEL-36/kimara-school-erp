@@ -165,8 +165,8 @@ class _InvoiceBody extends StatelessWidget {
             rows: items
                 .map(
                   (e) => [
-                    e.invoiceNo,
-                    e.studentName,
+                    '${e.invoiceNo}${(e.installmentLabel ?? '').isNotEmpty ? ' · ${e.installmentLabel}' : ''}',
+                    '${e.studentName}${(e.admissionNo ?? '').isNotEmpty ? ' (${e.admissionNo})' : ''}',
                     e.bankControlNumber ?? '—',
                     e.amountDue.toStringAsFixed(0),
                     e.amountPaid.toStringAsFixed(0),

@@ -238,9 +238,19 @@ class FeeBillingService {
             : 'INV-${DateTime.now().year}-${created + 1}'.padLeft(12, '0');
         await conn.execute(
           '''
-          INSERT INTO invoices (id, student_id, invoice_no, amount_due, amount_paid, due_date, status, created_at)
-          VALUES (:id, :studentId, :invNo, :due, 0, :dueDate, 'PENDING', NOW())
-          ON DUPLICATE KEY UPDATE amount_due = VALUES(amount_due), due_date = VALUES(due_date)
+          INSERT INTO invoices (
+            id, student_id, invoice_no, amount_due, amount_paid, due_date,
+            status, fee_category, installment_label, created_at
+          )
+          VALUES (
+            :id, :studentId, :invNo, :due, 0, :dueDate,
+            'PENDING', :feeCategory, :installmentLabel, NOW()
+          )
+          ON DUPLICATE KEY UPDATE
+            amount_due = VALUES(amount_due),
+            due_date = VALUES(due_date),
+            fee_category = VALUES(fee_category),
+            installment_label = VALUES(installment_label)
           ''',
           {
             'id': invoiceId,
@@ -248,6 +258,8 @@ class FeeBillingService {
             'invNo': invoiceNo,
             'due': instAmt.toStringAsFixed(2),
             'dueDate': dueDate.length >= 10 ? dueDate.substring(0, 10) : DateTime.now().toUtc().toIso8601String().substring(0, 10),
+            'feeCategory': chargeType,
+            'installmentLabel': '${inst['label'] ?? fee['name']}',
           },
         );
         created++;
@@ -311,20 +323,37 @@ class FeeBillingService {
     var seq = 0;
     for (final charge in feeCharges) {
       final chargeId = charge['id'] as String? ?? 'charge';
+      final feeCategory = FeeStructureHelper.resolveChargeCategory(charge);
       final installments = charge['installments'] as List<dynamic>? ?? [];
-      for (final rawInst in installments) {
-        final inst = Map<String, dynamic>.from(rawInst as Map);
+      for (var idx = 0; idx < installments.length; idx++) {
+        final inst = Map<String, dynamic>.from(installments[idx] as Map);
         final amount = (inst['amount'] as num?)?.toDouble() ?? 0;
         if (amount <= 0) continue;
         seq++;
         final invoiceId = 'inv-adm-$studentId-$chargeId-$seq';
         final invoiceNo = 'INV-${DateTime.now().year}-ADM-${studentId.hashCode.abs()}-$seq';
         final dueDate = inst['dueDate'] as String? ?? DateTime.now().toUtc().toIso8601String().substring(0, 10);
+        final instLabel = FeeStructureHelper.resolveInstallmentLabel(
+          charge,
+          inst,
+          index: idx,
+          totalCount: installments.length,
+        );
         await conn.execute(
           '''
-          INSERT INTO invoices (id, student_id, invoice_no, amount_due, amount_paid, due_date, status, created_at)
-          VALUES (:id, :studentId, :invNo, :due, 0, :dueDate, 'PENDING', NOW())
-          ON DUPLICATE KEY UPDATE amount_due = VALUES(amount_due), due_date = VALUES(due_date)
+          INSERT INTO invoices (
+            id, student_id, invoice_no, amount_due, amount_paid, due_date,
+            status, fee_category, installment_label, created_at
+          )
+          VALUES (
+            :id, :studentId, :invNo, :due, 0, :dueDate,
+            'PENDING', :feeCategory, :installmentLabel, NOW()
+          )
+          ON DUPLICATE KEY UPDATE
+            amount_due = VALUES(amount_due),
+            due_date = VALUES(due_date),
+            fee_category = VALUES(fee_category),
+            installment_label = VALUES(installment_label)
           ''',
           {
             'id': invoiceId,
@@ -332,6 +361,8 @@ class FeeBillingService {
             'invNo': invoiceNo,
             'due': amount.toStringAsFixed(2),
             'dueDate': dueDate.length >= 10 ? dueDate.substring(0, 10) : dueDate,
+            'feeCategory': feeCategory,
+            'installmentLabel': instLabel,
           },
         );
         created++;

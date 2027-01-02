@@ -34,6 +34,45 @@ class FeeStructureHelper {
     return 'TUITION';
   }
 
+  /// Resolves the canonical charge category (`TUITION`, `BOARDING`, `TRANSPORT`,
+  /// `EXAM`, `UNIFORM`, `ADMISSION`, `OTHER`) from a student fee charge payload.
+  static String resolveChargeCategory(Map<String, dynamic> charge) {
+    final explicitCat = (charge['feeCategory'] ?? charge['charge_type'] ?? '').toString().trim().toUpperCase();
+    if (validChargeTypes.contains(explicitCat)) return explicitCat;
+
+    final rawType = (charge['chargeType'] ?? '').toString().trim().toUpperCase();
+    if (validChargeTypes.contains(rawType)) return rawType;
+
+    final label = '${charge['label'] ?? ''}'.toLowerCase();
+    if (label.contains('transport') || label.contains('bus')) return 'TRANSPORT';
+    if (label.contains('boarding') || label.contains('hostel') || label.contains('dorm')) return 'BOARDING';
+    if (label.contains('exam') || label.contains('necta')) return 'EXAM';
+    if (label.contains('uniform') || label.contains('book')) return 'UNIFORM';
+    if (label.contains('admission') || label.contains('registration')) return 'ADMISSION';
+    if (rawType == 'ONE_TIME') return 'OTHER';
+    return 'TUITION';
+  }
+
+  static String resolveInstallmentLabel(
+    Map<String, dynamic> charge,
+    Map<String, dynamic> installment, {
+    int index = 0,
+    int totalCount = 1,
+  }) {
+    final instLabel = '${installment['label'] ?? ''}'.trim();
+    final chargeLabel = '${charge['label'] ?? ''}'.trim();
+    if (instLabel.isNotEmpty) {
+      if (chargeLabel.isNotEmpty && !instLabel.toLowerCase().contains(chargeLabel.toLowerCase())) {
+        return '$chargeLabel — $instLabel';
+      }
+      return instLabel;
+    }
+    if (chargeLabel.isNotEmpty) {
+      return totalCount > 1 ? '$chargeLabel — Installment ${index + 1}/$totalCount' : chargeLabel;
+    }
+    return totalCount > 1 ? 'Installment ${index + 1}/$totalCount' : 'School Fee';
+  }
+
   static bool parseBool(dynamic value) {
     if (value is bool) return value;
     if (value is num) return value != 0;

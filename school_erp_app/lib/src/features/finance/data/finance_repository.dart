@@ -21,6 +21,11 @@ class FinanceRepository {
         amountPaid: ((json['amountPaid'] as num?) ?? 0).toDouble(),
         status: json['status'] as String? ?? '',
         bankControlNumber: json['bankControlNumber']?.toString(),
+        dueDate: json['dueDate']?.toString(),
+        admissionNo: json['admissionNo']?.toString(),
+        studentType: json['studentType']?.toString(),
+        feeCategory: json['feeCategory']?.toString(),
+        installmentLabel: json['installmentLabel']?.toString(),
       );
     }).toList();
   }

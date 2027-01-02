@@ -124,6 +124,10 @@ class ParentService {
             'amountPaid': i.amountPaid,
             'balance': i.amountDue - i.amountPaid,
             'status': i.status,
+            if (i.dueDate != null && i.dueDate!.isNotEmpty) 'dueDate': i.dueDate,
+            if (i.feeCategory != null && i.feeCategory!.isNotEmpty) 'feeCategory': i.feeCategory,
+            if (i.installmentLabel != null && i.installmentLabel!.isNotEmpty)
+              'installmentLabel': i.installmentLabel,
             if ((i.bankControlNumber ?? ctrl) != null && (i.bankControlNumber ?? ctrl)!.isNotEmpty)
               'bankControlNumber': i.bankControlNumber ?? ctrl,
           }).toList(),

@@ -221,9 +221,34 @@ void main() {
       expect(st1Invoices.length, 3);
       expect(st1Invoices.fold<double>(0, (a, i) => a + i.amountDue), closeTo(1500000, 0.01));
       expect(st1Invoices.map((i) => i.dueDate).toList(), ['2026-02-01', '2026-05-02', '2026-07-31']);
+      expect(st1Invoices.first.feeCategory, 'BOARDING');
+      expect(st1Invoices.first.admissionNo, 'ADM-1');
+      expect(st1Invoices.first.studentType, 'BOARDING');
+      expect(st1Invoices.first.installmentLabel, contains('Installment 1/3'));
 
       expect(st2Invoices.length, 5); // 2 tuition + 3 transport
       expect(st2Invoices.fold<double>(0, (a, i) => a + i.amountDue), closeTo(1200000, 0.01));
+      expect(st2Invoices.where((i) => i.feeCategory == 'TRANSPORT').length, 3);
+      expect(st2Invoices.where((i) => i.feeCategory == 'TUITION').length, 2);
+
+      // Partial payment preserves feeCategory, admissionNo, studentType, and installmentLabel.
+      final targetTrans = st2Invoices.firstWhere((i) => i.feeCategory == 'TRANSPORT');
+      await financeRepo.registerPayment(
+        invoiceId: targetTrans.id,
+        amount: 40000,
+        method: 'CASH',
+        receiverUserId: 'usr-cashier',
+        schoolId: 'sch-test',
+        actorUserId: 'usr-cashier',
+      );
+      final updatedTrans = (await financeRepo.listInvoicesForSchool('sch-test'))
+          .firstWhere((i) => i.id == targetTrans.id);
+      expect(updatedTrans.status, 'PARTIAL');
+      expect(updatedTrans.amountPaid, 40000);
+      expect(updatedTrans.feeCategory, 'TRANSPORT');
+      expect(updatedTrans.admissionNo, 'ADM-2');
+      expect(updatedTrans.studentType, 'DAY_SCHOLAR');
+      expect(updatedTrans.installmentLabel, targetTrans.installmentLabel);
 
       expect(st3Invoices.length, 2); // only day tuition, no transport
       expect(st3Invoices.fold<double>(0, (a, i) => a + i.amountDue), closeTo(900000, 0.01));

@@ -206,7 +206,12 @@ class InMemoryFeeBillingService {
               amountDue: instAmt,
               amountPaid: 0,
               status: 'PENDING',
+              bankControlNumber: detail.bankControlNumber,
               dueDate: dueDate.length >= 10 ? dueDate.substring(0, 10) : null,
+              admissionNo: detail.admissionNo,
+              studentType: FeeStructureHelper.normalizeStudentType(detail.studentType),
+              feeCategory: chargeType,
+              installmentLabel: '${inst['label'] ?? fee['name']}',
             ),
           );
           created++;
@@ -265,13 +270,20 @@ class InMemoryFeeBillingService {
       final invoices = <InvoiceSummary>[];
       for (final charge in feeCharges) {
         final chargeId = charge['id'] as String? ?? charge['feeStructureId'] as String? ?? 'charge';
+        final feeCategory = FeeStructureHelper.resolveChargeCategory(charge);
         final installments = charge['installments'] as List<dynamic>? ?? [];
-        for (final rawInst in installments) {
-          final inst = Map<String, dynamic>.from(rawInst as Map);
+        for (var idx = 0; idx < installments.length; idx++) {
+          final inst = Map<String, dynamic>.from(installments[idx] as Map);
           final amount = (inst['amount'] as num?)?.toDouble() ?? 0;
           if (amount <= 0) continue;
           seq++;
           final rawDue = '${inst['dueDate'] ?? ''}'.trim();
+          final instLabel = FeeStructureHelper.resolveInstallmentLabel(
+            charge,
+            inst,
+            index: idx,
+            totalCount: installments.length,
+          );
           invoices.add(
             InvoiceSummary(
               id: 'inv-adm-$studentId-$chargeId-$seq',
@@ -281,7 +293,12 @@ class InMemoryFeeBillingService {
               amountDue: amount,
               amountPaid: 0,
               status: 'PENDING',
+              bankControlNumber: student?.bankControlNumber,
               dueDate: rawDue.length >= 10 ? rawDue.substring(0, 10) : null,
+              admissionNo: student?.admissionNo,
+              studentType: student != null ? FeeStructureHelper.normalizeStudentType(student.studentType) : null,
+              feeCategory: feeCategory,
+              installmentLabel: instLabel,
             ),
           );
           created++;

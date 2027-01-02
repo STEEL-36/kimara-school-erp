@@ -471,8 +471,11 @@ class ParentFeesPage extends ConsumerWidget {
                   const SizedBox(height: AppSpacing.lg),
                   for (final inv in invoices)
                     EnterpriseTimelineCard(
-                      title: inv['invoiceNo']?.toString() ?? l10n.invoiceLabel,
-                      subtitle: _tzs(inv['amountDue']),
+                      title: '${inv['installmentLabel'] ?? inv['invoiceNo'] ?? l10n.invoiceLabel}',
+                      subtitle:
+                          '${inv['invoiceNo'] ?? ''} · ${_tzs(inv['amountDue'])}'
+                          '${inv['feeCategory'] != null ? ' · ${inv['feeCategory']}' : ''}'
+                          '${inv['dueDate'] != null ? ' · Due ${inv['dueDate']}' : ''}',
                       status: inv['status']?.toString(),
                       leading: const Icon(Icons.receipt_long_outlined),
                     ),
