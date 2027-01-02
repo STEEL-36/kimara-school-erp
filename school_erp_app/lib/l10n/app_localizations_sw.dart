@@ -31,7 +31,7 @@ class AppLocalizationsSw extends AppLocalizations {
 
   @override
   String get signInSubtitle =>
-      'Wafanyakazi: barua pepe ya shule na nenosiri. Wazazi: barua pepe ya mlezi au namba ya kuingia ya mwanafunzi.';
+      'Wafanyakazi: barua pepe ya shule na nenosiri. Wazazi: namba ya kuingia ya mwanafunzi na nenosiri.';
 
   @override
   String get signInHeroTitle => 'Mfumo wa taarifa za shule';

@@ -140,7 +140,7 @@ abstract class AppLocalizations {
   /// No description provided for @signInSubtitle.
   ///
   /// In en, this message translates to:
-  /// **'Staff: school email and password. Parents: guardian email or your child\'s admission number.'**
+  /// **'Staff: school email and password. Parents: child\'s admission number and password.'**
   String get signInSubtitle;
 
   /// No description provided for @signInHeroTitle.

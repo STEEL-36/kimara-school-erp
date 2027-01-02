@@ -18,7 +18,7 @@ String authErrorMessage(Object error) {
       }
     }
     if (error.response?.statusCode == 401) {
-      return 'Invalid email or password.';
+      return 'Invalid email / admission number or password.';
     }
     if (isApiConnectionError(error)) {
       return apiErrorMessage(error);
@@ -26,7 +26,7 @@ String authErrorMessage(Object error) {
   }
   final text = error.toString();
   if (text.contains('Invalid email or password')) {
-    return 'Invalid email or password.';
+    return 'Invalid email / admission number or password.';
   }
   return apiErrorMessage(error);
 }

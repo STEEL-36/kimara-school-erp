@@ -31,7 +31,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get signInSubtitle =>
-      'Staff: school email and password. Parents: guardian email or your child\'s admission number.';
+      'Staff: school email and password. Parents: child\'s admission number and password.';
 
   @override
   String get signInHeroTitle => 'School information system';

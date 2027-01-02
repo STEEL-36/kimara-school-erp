@@ -8,7 +8,7 @@
 
   "signIn": "Sign in",
   "signOut": "Sign out",
-  "signInSubtitle": "Staff: school email and password. Parents: guardian email or your child's admission number.",
+  "signInSubtitle": "Staff: school email and password. Parents: child's admission number and password.",
   "signInHeroTitle": "School information system",
   "signInHeroSubtitle": "Kimara Islamic Centre is the platform. Sign in with credentials issued by your school.",
   "email": "Email",

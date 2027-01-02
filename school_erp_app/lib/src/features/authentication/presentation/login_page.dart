@@ -527,13 +527,13 @@ class _LoginForm extends StatelessWidget {
             const SizedBox(height: 28),
             TextFormField(
               controller: emailController,
-              keyboardType: TextInputType.emailAddress,
+              keyboardType: TextInputType.text,
               textInputAction: TextInputAction.next,
-              autofillHints: const [AutofillHints.email, AutofillHints.username],
+              autofillHints: const [AutofillHints.username, AutofillHints.email],
               validator: (v) => (v == null || v.trim().isEmpty) ? l10n.loginIdentifierRequired : null,
               decoration: fieldDecoration(
                 label: l10n.loginIdentifier,
-                icon: Icons.alternate_email_rounded,
+                icon: Icons.badge_outlined,
               ),
             ),
             const SizedBox(height: 14),

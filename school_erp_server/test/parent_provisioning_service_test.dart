@@ -1,3 +1,6 @@
+import 'dart:convert';
+
+import 'package:dotenv/dotenv.dart';
 import 'package:excel/excel.dart';
 import 'package:school_erp_server/src/auth/password_hasher.dart';
 import 'package:school_erp_server/src/models/institution.dart';
@@ -5,7 +8,10 @@ import 'package:school_erp_server/src/models/student_registration.dart';
 import 'package:school_erp_server/src/repositories/student_repository.dart';
 import 'package:school_erp_server/src/repositories/user_repository.dart';
 import 'package:school_erp_server/src/repositories/user_school_membership_repository.dart';
+import 'package:school_erp_server/src/services/message_delivery_service.dart';
+import 'package:school_erp_server/src/services/parent_login_resolver.dart';
 import 'package:school_erp_server/src/services/parent_provisioning_service.dart';
+import 'package:school_erp_server/src/services/rodsms_client.dart';
 import 'package:school_erp_server/src/services/school_user_provisioning_service.dart';
 import 'package:school_erp_server/src/services/student_batch_service.dart';
 import 'package:school_erp_server/src/services/student_service.dart';
@@ -33,6 +39,8 @@ void main() {
     required String id,
     required String admissionNo,
     String? guardianEmail,
+    String? guardianPhone = '+255700000001',
+    String? fatherPhone = '+255700000002',
     String primaryContact = 'GUARDIAN',
   }) {
     return StudentRegistration(
@@ -51,9 +59,9 @@ void main() {
       primaryContact: primaryContact,
       guardianFirstName: 'Grace',
       guardianLastName: 'Mwangi',
-      guardianPhone: '+255700000001',
+      guardianPhone: guardianPhone,
       guardianEmail: guardianEmail,
-      fatherPhone: '+255700000002',
+      fatherPhone: fatherPhone,
     );
   }
 
@@ -89,11 +97,87 @@ void main() {
     expect(result.temporaryPassword, isNull);
   });
 
-  test('skips when no parent email is available', () async {
+  test('skips when neither parent email nor phone is available', () async {
     final result = await service.ensureParentForStudent(
-      _student(id: 'std-test-3', admissionNo: 'ADM-TEST-003'),
+      _student(
+        id: 'std-test-3',
+        admissionNo: 'ADM-TEST-003',
+        guardianPhone: '',
+        fatherPhone: '',
+      ),
     );
     expect(result.status, 'skipped_no_email');
+  });
+
+  test('provisions phone-only parent account, sends RodSMS with admissionNo & temp password, and resolves login by admission number', () async {
+    final smsRequests = <RodSmsHttpRequest>[];
+    final env = DotEnv(includePlatformEnvironment: false)
+      ..addAll({
+        'RODSMS_API_KEY': 'rodsms_live_parent_key',
+        'RODSMS_SENDER_ID': 'KIMARA',
+      });
+    final rodSms = RodSmsClient.fromEnv(
+      env,
+      httpHandler: (req) async {
+        smsRequests.add(req);
+        return RodSmsHttpResponse(
+          statusCode: 202,
+          body: jsonEncode({
+            'success': true,
+            'data': {
+              'id': 'msg_parent_${smsRequests.length}',
+              'submission_status': 'queued',
+              'delivery_status': 'not_available',
+              'estimated_segments': 1,
+              'reserved_credits': 1,
+              'excluded_recipients': [],
+            },
+            'request_id': 'req_p_${smsRequests.length}',
+          }),
+        );
+      },
+    );
+    service.bindMessageDelivery(MessageDeliveryService(env, rodSmsClient: rodSms));
+
+    final child1 = _student(
+      id: 'std-phone-only-1',
+      admissionNo: 'ADM-2026-881',
+      guardianPhone: '0712999888',
+      fatherPhone: '',
+    );
+    await students.createStudent(child1);
+
+    final created = await service.ensureParentForStudent(child1);
+    expect(created.status, 'created');
+    expect(created.temporaryPassword, isNotEmpty);
+    expect(smsRequests.length, 1);
+    expect(smsRequests.single.body!['recipient'], '255712999888');
+    final smsText = smsRequests.single.body!['message'] as String;
+    expect(smsText, contains('ADM-2026-881'));
+    expect(smsText, contains(created.temporaryPassword!));
+    expect(smsText, contains('parent'));
+
+    // Parent logs in using student's admission number (case-insensitive)
+    final resolved = await ParentLoginResolver.resolveUser(
+      users: users,
+      students: students,
+      identifier: 'adm-2026-881',
+    );
+    expect(resolved?.id, created.parentUserId);
+
+    // Enrolling a second sibling with the same parent phone links to the same parent account & sends SMS
+    final child2 = _student(
+      id: 'std-phone-only-2',
+      admissionNo: 'ADM-2026-882',
+      guardianPhone: '+255712999888',
+      fatherPhone: '',
+    );
+    await students.createStudent(child2);
+    final linked = await service.ensureParentForStudent(child2);
+    expect(linked.status, 'linked');
+    expect(linked.parentUserId, created.parentUserId);
+    expect(smsRequests.length, 2);
+    expect(smsRequests.last.body!['message'], contains('ADM-2026-882'));
   });
 
   test('skips deceased parent emails and provisions living mother or guardian portal instead', () async {
