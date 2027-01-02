@@ -822,6 +822,9 @@ class SchoolErpServer {
     _studentService.bindSchoolConfig(_schoolConfigRepository);
     _studentService.bindObjectStorage(ObjectStorageService(_env));
     _enterpriseSuiteService.bindFiscalPeriodGuard(_enterpriseCompleteService.assertDateInOpenPeriod);
+    _enterpriseSuiteService.bindBudgetProvider(_enterpriseCompleteService.listBudgets);
+    _financeService.bindFiscalPeriodGuard(_enterpriseCompleteService.assertDateInOpenPeriod);
+    _financeService.bindBrandingService(_schoolBrandingService);
     final _unusedPiiReady = PiiCipher(secret: _env['PII_ENCRYPTION_KEY'] ?? _env['JWT_SECRET']).isEnabled;
     if (_unusedPiiReady) {
       _log.info('pii_cipher_configured');
@@ -858,6 +861,7 @@ class SchoolErpServer {
       _feeBillingService = InMemoryFeeBillingService(_buildStudentRepository(_env), _buildFinanceRepository(_env), _feeAdjustments);
       _messageDelivery = MessageDeliveryService(_env);
     }
+    _financeService.bindMessageDelivery(_messageDelivery);
     _parentProvisioningService.bindMessageDelivery(_messageDelivery);
     _studentBatchService.bindUserProvisioning(_schoolUserProvisioning, users: _userRepository);
     _studentBatchService.bindFeeBilling(_feeBillingService);
@@ -2770,6 +2774,37 @@ class SchoolErpServer {
           _writeJson(request.response, HttpStatus.created, saved);
           return;
         }
+        final adjDecideMatch = RegExp(r'^/api/v1/finance/adjustments/([^/]+)/decide$').firstMatch(path);
+        if (adjDecideMatch != null && method == 'POST') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canVoidOrAdjustReceipts(tenant.activeRole) &&
+              !_rbac.canManageFeeStructuresAndWaivers(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant or Admin role required'});
+            return;
+          }
+          final body = await utf8.decoder.bind(request).join();
+          final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
+          try {
+            await _enterpriseCompleteService.assertDateInOpenPeriod(
+              tenant.activeSchoolId,
+              DateTime.now().toUtc().toIso8601String().substring(0, 10),
+            );
+            final updated = await _feeAdjustments.decide(
+              schoolId: tenant.activeSchoolId,
+              adjustmentId: adjDecideMatch.group(1)!,
+              approve: data['approve'] == true,
+              reason: data['reason']?.toString(),
+            );
+            _writeJson(request.response, HttpStatus.ok, updated);
+          } on StateError catch (e) {
+            _writeJson(request.response, HttpStatus.badRequest, {'error': e.message});
+          }
+          return;
+        }
         if (path == '/api/v1/finance/journal-entries' && method == 'GET') {
           final tenant = await _resolveTenant(request);
           if (tenant == null) {
@@ -2796,6 +2831,253 @@ class SchoolErpServer {
           }
           final items = await _financeService.listAccounts(tenant.activeSchoolId);
           _writeJson(request.response, HttpStatus.ok, {'items': items});
+          return;
+        }
+        if (path == '/api/v1/finance/accounts' && method == 'POST') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canManageAccountingLedgerAndReconciliation(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant role required'});
+            return;
+          }
+          final body = await utf8.decoder.bind(request).join();
+          final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
+          try {
+            final saved = await _financeService.upsertAccount(
+              schoolId: tenant.activeSchoolId,
+              code: '${data['code'] ?? ''}',
+              name: '${data['name'] ?? ''}',
+              type: '${data['type'] ?? 'EXPENSE'}',
+              normalBalance: '${data['normalBalance'] ?? 'DEBIT'}',
+              isActive: data['isActive'] != false,
+            );
+            _writeJson(request.response, HttpStatus.created, saved);
+          } on StateError catch (e) {
+            _writeJson(request.response, HttpStatus.badRequest, {'error': e.message});
+          }
+          return;
+        }
+        if (path == '/api/v1/finance/ar-aging' && method == 'GET') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canViewAccountingReports(tenant.activeRole) &&
+              !_rbac.canCollectStudentFees(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Finance role required'});
+            return;
+          }
+          final asOfDate = request.uri.queryParameters['asOfDate'];
+          _writeJson(
+            request.response,
+            HttpStatus.ok,
+            await _financeService.arAgingReport(tenant.activeSchoolId, asOfDate: asOfDate),
+          );
+          return;
+        }
+        if (path == '/api/v1/finance/ar-aging/remind' && method == 'POST') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canManageAccountingLedgerAndReconciliation(tenant.activeRole) &&
+              !_rbac.canCollectStudentFees(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Finance role required'});
+            return;
+          }
+          final body = await utf8.decoder.bind(request).join();
+          final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
+          _writeJson(
+            request.response,
+            HttpStatus.ok,
+            await _financeService.sendOverdueReminders(
+              tenant.activeSchoolId,
+              actorUserId: tenant.userId,
+              asOfDate: data['asOfDate']?.toString(),
+            ),
+          );
+          return;
+        }
+        if (path == '/api/v1/finance/cash-closeouts' && method == 'GET') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canCollectStudentFees(tenant.activeRole) &&
+              !_rbac.canViewAccountingReports(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Finance role required'});
+            return;
+          }
+          _writeJson(
+            request.response,
+            HttpStatus.ok,
+            {'items': await _financeService.listCashCloseouts(tenant.activeSchoolId)},
+          );
+          return;
+        }
+        if (path == '/api/v1/finance/cash-closeouts' && method == 'POST') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canCollectStudentFees(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Cashier role required'});
+            return;
+          }
+          final body = await utf8.decoder.bind(request).join();
+          final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
+          try {
+            final saved = await _financeService.submitCashCloseout(
+              schoolId: tenant.activeSchoolId,
+              cashierId: tenant.userId,
+              countedCashTzs: ((data['countedCashTzs'] as num?) ?? 0).toDouble(),
+              date: data['date']?.toString(),
+              notes: data['notes']?.toString(),
+            );
+            _writeJson(request.response, HttpStatus.created, saved);
+          } on StateError catch (e) {
+            _writeJson(request.response, HttpStatus.badRequest, {'error': e.message});
+          }
+          return;
+        }
+        final closeoutDecideMatch = RegExp(r'^/api/v1/finance/cash-closeouts/([^/]+)/decide$').firstMatch(path);
+        if (closeoutDecideMatch != null && method == 'POST') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canManageAccountingLedgerAndReconciliation(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant role required'});
+            return;
+          }
+          final body = await utf8.decoder.bind(request).join();
+          final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
+          try {
+            final updated = await _financeService.decideCashCloseout(
+              schoolId: tenant.activeSchoolId,
+              closeoutId: closeoutDecideMatch.group(1)!,
+              actorUserId: tenant.userId,
+              approve: data['approve'] == true,
+              notes: data['notes']?.toString(),
+            );
+            _writeJson(request.response, HttpStatus.ok, updated);
+          } on StateError catch (e) {
+            _writeJson(request.response, HttpStatus.badRequest, {'error': e.message});
+          }
+          return;
+        }
+        if (path == '/api/v1/finance/credits-refunds' && method == 'GET') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canCollectStudentFees(tenant.activeRole) &&
+              !_rbac.canViewAccountingReports(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Finance role required'});
+            return;
+          }
+          _writeJson(
+            request.response,
+            HttpStatus.ok,
+            {'items': await _financeService.listCreditRefunds(tenant.activeSchoolId)},
+          );
+          return;
+        }
+        if (path == '/api/v1/finance/credits-refunds' && method == 'POST') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canCollectStudentFees(tenant.activeRole) &&
+              !_rbac.canManageAccountingLedgerAndReconciliation(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Cashier or Chief Accountant role required'});
+            return;
+          }
+          final body = await utf8.decoder.bind(request).join();
+          final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
+          try {
+            final saved = await _financeService.requestCreditRefund(
+              schoolId: tenant.activeSchoolId,
+              studentId: '${data['studentId'] ?? ''}',
+              creditType: '${data['creditType'] ?? 'REFUND'}',
+              amountTzs: ((data['amountTzs'] as num?) ?? 0).toDouble(),
+              reason: '${data['reason'] ?? ''}',
+              actorUserId: tenant.userId,
+              targetStudentId: data['targetStudentId']?.toString(),
+            );
+            _writeJson(request.response, HttpStatus.created, saved);
+          } on StateError catch (e) {
+            _writeJson(request.response, HttpStatus.badRequest, {'error': e.message});
+          }
+          return;
+        }
+        final crDecideMatch = RegExp(r'^/api/v1/finance/credits-refunds/([^/]+)/decide$').firstMatch(path);
+        if (crDecideMatch != null && method == 'POST') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canManageAccountingLedgerAndReconciliation(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant role required'});
+            return;
+          }
+          final body = await utf8.decoder.bind(request).join();
+          final data = body.isEmpty ? <String, dynamic>{} : jsonDecode(body) as Map<String, dynamic>;
+          try {
+            final updated = await _financeService.decideCreditRefund(
+              schoolId: tenant.activeSchoolId,
+              creditRefundId: crDecideMatch.group(1)!,
+              actorUserId: tenant.userId,
+              approve: data['approve'] == true,
+              notes: data['notes']?.toString(),
+            );
+            _writeJson(request.response, HttpStatus.ok, updated);
+          } on StateError catch (e) {
+            _writeJson(request.response, HttpStatus.badRequest, {'error': e.message});
+          }
+          return;
+        }
+        final receiptPdfMatch = RegExp(r'^/api/v1/finance/invoices/([^/]+)/receipt-pdf$').firstMatch(path);
+        if (receiptPdfMatch != null && method == 'GET') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canViewStudentFees(tenant.activeRole) &&
+              !_rbac.canPayOwnInvoices(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Insufficient role'});
+            return;
+          }
+          try {
+            final invId = receiptPdfMatch.group(1)!;
+            if (_rbac.canPayOwnInvoices(tenant.activeRole) && !_rbac.canViewStudentFees(tenant.activeRole)) {
+              final owned = await _financeService.listInvoices(parentUserId: tenant.userId);
+              if (!owned.any((i) => i.id == invId)) {
+                _writeJson(request.response, HttpStatus.forbidden, {'error': 'Invoice not accessible'});
+                return;
+              }
+            }
+            final doc = await _financeService.exportReceiptPdf(
+              schoolId: tenant.activeSchoolId,
+              invoiceId: invId,
+              paymentId: request.uri.queryParameters['paymentId'],
+            );
+            _writeJson(request.response, HttpStatus.ok, doc);
+          } on StateError catch (e) {
+            _writeJson(request.response, HttpStatus.badRequest, {'error': e.message});
+          }
           return;
         }
         if (path == '/api/v1/finance/billing-runs' && method == 'GET') {
@@ -3020,6 +3302,7 @@ class SchoolErpServer {
               actorUserId: actorUserId,
               restrictToParentUserId: parentPayment ? actorUserId : null,
               controlNumber: data['controlNumber']?.toString(),
+              paymentDate: data['paymentDate']?.toString(),
             );
             await _recordAuditEvent(
               actorUserId: actorUserId,

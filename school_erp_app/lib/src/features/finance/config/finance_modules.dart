@@ -43,5 +43,12 @@ abstract final class FinanceModules {
       icon: Icons.category_outlined,
       route: '/finance/categories',
     ),
+    FinanceModule(
+      id: 'statements',
+      title: 'Statements, Periods & AR',
+      subtitle: 'P&L, Balance Sheet, Cash Flow, AR Aging, Fiscal Periods & EFT CSV',
+      icon: Icons.analytics_outlined,
+      route: '/finance/statements',
+    ),
   ];
 }

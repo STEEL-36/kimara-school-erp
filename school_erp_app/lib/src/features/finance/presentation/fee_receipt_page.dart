@@ -1,11 +1,15 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:school_erp_app/src/core/l10n/l10n_extensions.dart';
+import 'package:school_erp_app/src/features/finance/data/finance_repository.dart';
 import 'package:school_erp_app/src/features/finance/domain/invoice.dart';
 import 'package:school_erp_app/src/features/finance/providers/finance_provider.dart';
 import 'package:school_erp_app/src/shared/providers/academic_year_provider.dart';
+import 'package:school_erp_app/src/shared/utils/file_download.dart';
 import 'package:school_erp_app/src/shared/widgets/erp_empty_state.dart';
 import 'package:school_erp_app/src/shared/widgets/erp_page_scaffold.dart';
 import 'package:school_erp_app/src/features/white_label/providers/white_label_provider.dart';
@@ -31,10 +35,32 @@ class FeeReceiptPage extends ConsumerWidget {
       showBack: true,
       actions: [
         OutlinedButton.icon(
-          onPressed: () {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(l10n.financePrintInstruction)),
-            );
+          onPressed: () async {
+            try {
+              final doc = await ref
+                  .read(financeRepositoryProvider)
+                  .exportReceiptPdf(invoiceId, paymentId: paymentId);
+              final b64 = doc['base64']?.toString() ?? '';
+              if (b64.isEmpty) {
+                throw StateError('Receipt PDF unavailable');
+              }
+              downloadFile(
+                bytes: base64Decode(b64),
+                filename: doc['fileName']?.toString() ?? 'fee_receipt_$invoiceId.pdf',
+                mimeType: 'application/pdf',
+              );
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Official fee receipt PDF downloaded')),
+                );
+              }
+            } catch (e) {
+              if (context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('${l10n.financePrintInstruction} ($e)')),
+                );
+              }
+            }
           },
           icon: const Icon(Icons.print_outlined, size: 18),
           label: Text(l10n.financePrint),

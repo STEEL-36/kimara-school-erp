@@ -390,6 +390,21 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
                 icon: const Icon(Icons.request_page_outlined),
                 label: const Text('Request Petty Cash'),
               ),
+              if (_flag('canCollectStudentFees'))
+                OutlinedButton.icon(
+                  onPressed: () => _openTwoFieldDialog(
+                    title: 'Submit End-of-Day Cash Closeout',
+                    label1: 'Counted Physical Cash (TZS)',
+                    label2: 'Handover Notes',
+                    onSave: (counted, notes) => _postAction(
+                      '/api/v1/finance/cash-closeouts',
+                      {'countedCashTzs': double.tryParse(counted) ?? 0, 'notes': notes},
+                      'Cash drawer closeout submitted for Chief Accountant sign-off',
+                    ),
+                  ),
+                  icon: const Icon(Icons.point_of_sale_outlined),
+                  label: const Text('EOD Cash Closeout'),
+                ),
             ],
           ),
           const SizedBox(height: AppSpacing.lg),
@@ -722,7 +737,27 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
                   icon: const Icon(Icons.lock_clock_outlined),
                   label: const Text('Lock Fiscal Period'),
                 ),
+                OutlinedButton.icon(
+                  onPressed: () => _openThreeFieldDialog(
+                    title: 'Dispose Fixed Asset',
+                    label1: 'Asset ID',
+                    label2: 'Sale Proceeds (TZS, 0 if write-off)',
+                    label3: 'Disposal Reason',
+                    onSave: (assetId, proceeds, reason) => _postAction(
+                      '/api/v1/accounting/assets/$assetId/dispose',
+                      {'proceedsTzs': double.tryParse(proceeds) ?? 0, 'reason': reason},
+                      'Asset marked DISPOSED and posted to General Ledger',
+                    ),
+                  ),
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                  label: const Text('Dispose Asset'),
+                ),
               ],
+              OutlinedButton.icon(
+                onPressed: () => context.push('/finance/statements'),
+                icon: const Icon(Icons.analytics_outlined),
+                label: const Text('Statements, Periods, AR & EFT'),
+              ),
             ],
           ),
           if (voidRequests.isNotEmpty) ...[

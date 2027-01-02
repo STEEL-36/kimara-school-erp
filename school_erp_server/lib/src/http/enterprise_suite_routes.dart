@@ -545,6 +545,20 @@ class EnterpriseSuiteRoutes {
         writeJson(request.response, HttpStatus.created, await service.registerAsset(schoolId, data));
         return true;
       }
+      final assetDisposeMatch = RegExp(r'^/api/v1/accounting/assets/([^/]+)/dispose$').firstMatch(path);
+      if (assetDisposeMatch != null && method == 'POST') {
+        if (!rbac.canManageAccountingLedgerAndReconciliation(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant role required to dispose fixed assets'});
+          return true;
+        }
+        final data = await _readBody(request);
+        writeJson(
+          request.response,
+          HttpStatus.ok,
+          await service.disposeAsset(schoolId, actorId, assetDisposeMatch.group(1)!, data),
+        );
+        return true;
+      }
       if (path == '/api/v1/accounting/ledger-entries' && method == 'GET') {
         if (!rbac.canViewAccountingReports(role)) {
           writeJson(request.response, HttpStatus.forbidden, {'error': 'Chief Accountant/Leadership role required'});

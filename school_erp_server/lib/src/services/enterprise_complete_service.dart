@@ -1614,29 +1614,38 @@ class EnterpriseCompleteService {
     final knownControls = <String>{};
     if (_db != null) {
       final res = await _db.execute(
-        'SELECT total_debit FROM gl_journal_entries WHERE school_id = :schoolId',
+        'SELECT reference, total_debit FROM gl_journal_entries WHERE school_id = :schoolId',
         {'schoolId': schoolId},
       );
       for (final r in res.rows) {
-        knownAmounts.add(_d(r.assoc()['total_debit']));
+        final m = r.assoc();
+        knownAmounts.add(_d(m['total_debit']));
+        final glRef = '${m['reference'] ?? ''}'.trim().toUpperCase();
+        if (glRef.isNotEmpty) knownControls.add(glRef);
       }
-      if (recType == 'CONTROL_NUMBER') {
-        final pRes = await _db.execute(
-          '''
-          SELECT p.control_number, p.reference_no, p.amount
-          FROM payments p
-          JOIN invoices i ON i.id = p.invoice_id
-          JOIN students s ON s.id = i.student_id
-          WHERE s.school_id = :schoolId AND p.status <> 'VOIDED'
-          ''',
-          {'schoolId': schoolId},
-        );
-        for (final r in pRes.rows) {
-          final m = r.assoc();
-          final cn = '${m['control_number'] ?? m['reference_no'] ?? ''}'.trim();
-          if (cn.isNotEmpty) knownControls.add(cn.toUpperCase());
-          knownAmounts.add(_d(m['amount']));
-        }
+      final pRes = await _db.execute(
+        '''
+        SELECT p.control_number, p.reference_no, p.amount
+        FROM payments p
+        JOIN invoices i ON i.id = p.invoice_id
+        JOIN students s ON s.id = i.student_id
+        WHERE s.school_id = :schoolId AND p.status <> 'VOIDED'
+        ''',
+        {'schoolId': schoolId},
+      );
+      for (final r in pRes.rows) {
+        final m = r.assoc();
+        final cn = '${m['control_number'] ?? ''}'.trim().toUpperCase();
+        final rn = '${m['reference_no'] ?? ''}'.trim().toUpperCase();
+        if (cn.isNotEmpty) knownControls.add(cn);
+        if (rn.isNotEmpty) knownControls.add(rn);
+        knownAmounts.add(_d(m['amount']));
+      }
+    } else {
+      for (final g in _inMemoryGlEntries.where((e) => e['schoolId'] == schoolId)) {
+        knownAmounts.add(_d(g['totalDebit']));
+        final glRef = '${g['reference'] ?? ''}'.trim().toUpperCase();
+        if (glRef.isNotEmpty) knownControls.add(glRef);
       }
     }
     final extraRefs = (body['knownReferences'] as List<dynamic>? ?? const [])
@@ -1656,10 +1665,10 @@ class EnterpriseCompleteService {
       final amt = _d(line['amountTzs'] ?? line['amount']).abs();
       statementTotal += amt;
       final ctrl = '${line['controlNumber'] ?? line['reference'] ?? ''}'.trim().toUpperCase();
-      final ctrlHit = recType == 'CONTROL_NUMBER' && ctrl.isNotEmpty && knownControls.contains(ctrl);
+      final refHit = ctrl.isNotEmpty && knownControls.contains(ctrl);
       final amtHit = knownAmounts.any((k) => (k - amt).abs() < 0.01);
-      if (ctrlHit || (recType != 'CONTROL_NUMBER' && amtHit) || (ctrl.isEmpty && amtHit)) {
-        matched.add({...line, 'status': 'MATCHED'});
+      if (refHit || (recType != 'CONTROL_NUMBER' && amtHit) || (ctrl.isEmpty && amtHit)) {
+        matched.add({...line, 'status': 'MATCHED', 'matchBasis': refHit ? 'REFERENCE_OR_CONTROL' : 'AMOUNT'});
         matchedTotal += amt;
       } else {
         unmatched.add({...line, 'status': 'UNMATCHED'});

@@ -49,6 +49,55 @@ abstract class FinanceRepository {
 
   Future<List<Map<String, dynamic>>> listAccounts(String schoolId);
 
+  Future<Map<String, dynamic>> upsertAccount({
+    required String schoolId,
+    required String code,
+    required String name,
+    required String type,
+    required String normalBalance,
+    bool isActive = true,
+  });
+
+  Future<Map<String, dynamic>?> findPaymentById(String schoolId, String paymentId);
+
+  Future<Map<String, dynamic>> submitCashCloseout({
+    required String schoolId,
+    required String cashierId,
+    required double countedCashTzs,
+    String? date,
+    String? notes,
+  });
+
+  Future<List<Map<String, dynamic>>> listCashCloseouts(String schoolId);
+
+  Future<Map<String, dynamic>> decideCashCloseout({
+    required String schoolId,
+    required String closeoutId,
+    required String actorUserId,
+    required bool approve,
+    String? notes,
+  });
+
+  Future<Map<String, dynamic>> requestCreditRefund({
+    required String schoolId,
+    required String studentId,
+    required String creditType,
+    required double amountTzs,
+    required String reason,
+    required String actorUserId,
+    String? targetStudentId,
+  });
+
+  Future<List<Map<String, dynamic>>> listCreditRefunds(String schoolId);
+
+  Future<Map<String, dynamic>> decideCreditRefund({
+    required String schoolId,
+    required String creditRefundId,
+    required String actorUserId,
+    required bool approve,
+    String? notes,
+  });
+
   /// Posts payroll to the school ledger (salary expense + statutory liabilities + net pay).
   Future<Map<String, dynamic>> postPayrollJournal({
     required String schoolId,
@@ -66,6 +115,8 @@ class InMemoryFinanceRepository implements FinanceRepository {
   final List<Map<String, dynamic>> _payments = [];
   final List<Map<String, dynamic>> _journalEntries = [];
   final List<Map<String, dynamic>> _statementImports = [];
+  final List<Map<String, dynamic>> _cashCloseouts = [];
+  final List<Map<String, dynamic>> _creditRefunds = [];
   final Map<String, List<Map<String, dynamic>>> _accountsBySchool = {};
   static const _uuid = Uuid();
 
@@ -271,6 +322,7 @@ class InMemoryFinanceRepository implements FinanceRepository {
         amountPaid: newPaid,
         status: status,
         bankControlNumber: inv.bankControlNumber,
+        dueDate: inv.dueDate,
       );
     }
 
@@ -359,6 +411,8 @@ class InMemoryFinanceRepository implements FinanceRepository {
         amountDue: inv.amountDue,
         amountPaid: newPaid,
         status: status,
+        bankControlNumber: inv.bankControlNumber,
+        dueDate: inv.dueDate,
       );
     }
 
@@ -446,6 +500,220 @@ class InMemoryFinanceRepository implements FinanceRepository {
         .map((e) => Map<String, dynamic>.from(e))
         .toList();
   }
+
+  @override
+  Future<Map<String, dynamic>> upsertAccount({
+    required String schoolId,
+    required String code,
+    required String name,
+    required String type,
+    required String normalBalance,
+    bool isActive = true,
+  }) async {
+    await _ensureAccounts(schoolId);
+    final normalizedCode = code.trim();
+    final normalizedName = name.trim();
+    final normalizedType = type.trim().toUpperCase();
+    final normalizedNormal = normalBalance.trim().toUpperCase();
+    if (normalizedCode.isEmpty || normalizedName.isEmpty) {
+      throw StateError('Account code and name are required');
+    }
+    if (!const {'ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENSE'}.contains(normalizedType)) {
+      throw StateError('Invalid account type: $normalizedType');
+    }
+    if (normalizedNormal != 'DEBIT' && normalizedNormal != 'CREDIT') {
+      throw StateError('normalBalance must be DEBIT or CREDIT');
+    }
+    final list = _accountsBySchool[schoolId]!;
+    final idx = list.indexWhere((a) => a['code'] == normalizedCode);
+    final record = <String, dynamic>{
+      'schoolId': schoolId,
+      'code': normalizedCode,
+      'name': normalizedName,
+      'type': normalizedType,
+      'normalBalance': normalizedNormal,
+      'isActive': isActive,
+    };
+    if (idx >= 0) {
+      list[idx] = record;
+    } else {
+      list.add(record);
+      list.sort((a, b) => '${a['code']}'.compareTo('${b['code']}'));
+    }
+    return Map<String, dynamic>.from(record);
+  }
+
+  @override
+  Future<Map<String, dynamic>?> findPaymentById(String schoolId, String paymentId) async {
+    final hit = _payments.where((p) => p['schoolId'] == schoolId && p['id'] == paymentId).firstOrNull;
+    return hit == null ? null : Map<String, dynamic>.from(hit);
+  }
+
+  @override
+  Future<Map<String, dynamic>> submitCashCloseout({
+    required String schoolId,
+    required String cashierId,
+    required double countedCashTzs,
+    String? date,
+    String? notes,
+  }) async {
+    if (countedCashTzs < 0) throw StateError('countedCashTzs cannot be negative');
+    final closeoutDate = (date ?? '').trim().isNotEmpty
+        ? date!.trim()
+        : DateTime.now().toUtc().toIso8601String().substring(0, 10);
+    final daily = await dailyCashCollectionReport(schoolId, date: closeoutDate);
+    final byMethod = (daily['byMethodTzs'] as Map?) ?? const {};
+    final expectedCash = ((byMethod['CASH'] as num?) ?? 0).toDouble();
+    final variance = double.parse((countedCashTzs - expectedCash).toStringAsFixed(2));
+    final record = <String, dynamic>{
+      'id': 'cls-${_uuid.v4()}',
+      'schoolId': schoolId,
+      'cashierId': cashierId,
+      'closeoutDate': closeoutDate,
+      'expectedCashTzs': expectedCash,
+      'countedCashTzs': countedCashTzs,
+      'varianceTzs': variance,
+      'status': 'PENDING_APPROVAL',
+      'notes': notes?.trim() ?? '',
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
+    };
+    _cashCloseouts.insert(0, record);
+    return Map<String, dynamic>.from(record);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> listCashCloseouts(String schoolId) async =>
+      _cashCloseouts.where((c) => c['schoolId'] == schoolId).map((c) => Map<String, dynamic>.from(c)).toList();
+
+  @override
+  Future<Map<String, dynamic>> decideCashCloseout({
+    required String schoolId,
+    required String closeoutId,
+    required String actorUserId,
+    required bool approve,
+    String? notes,
+  }) async {
+    final idx = _cashCloseouts.indexWhere((c) => c['schoolId'] == schoolId && c['id'] == closeoutId);
+    if (idx < 0) throw StateError('Cash closeout not found');
+    final current = _cashCloseouts[idx];
+    if (current['cashierId'] == actorUserId) {
+      throw StateError('Segregation of Duties violation: cashier cannot approve own drawer closeout');
+    }
+    if (current['status'] != 'PENDING_APPROVAL') {
+      throw StateError('Cash closeout is already decided (${current['status']})');
+    }
+    final updated = <String, dynamic>{
+      ...current,
+      'status': approve ? 'APPROVED' : 'REJECTED',
+      'reviewedBy': actorUserId,
+      'reviewNotes': notes?.trim() ?? '',
+      'reviewedAt': DateTime.now().toUtc().toIso8601String(),
+    };
+    _cashCloseouts[idx] = updated;
+    return Map<String, dynamic>.from(updated);
+  }
+
+  @override
+  Future<Map<String, dynamic>> requestCreditRefund({
+    required String schoolId,
+    required String studentId,
+    required String creditType,
+    required double amountTzs,
+    required String reason,
+    required String actorUserId,
+    String? targetStudentId,
+  }) async {
+    final type = creditType.trim().toUpperCase();
+    if (type != 'REFUND' && type != 'TRANSFER' && type != 'CREDIT_CARRYOVER') {
+      throw StateError('creditType must be REFUND, TRANSFER, or CREDIT_CARRYOVER');
+    }
+    if (studentId.trim().isEmpty || amountTzs <= 0) {
+      throw StateError('studentId and positive amountTzs are required');
+    }
+    if (type == 'TRANSFER' && (targetStudentId == null || targetStudentId.trim().isEmpty)) {
+      throw StateError('targetStudentId is required for sibling balance transfer');
+    }
+    final record = <String, dynamic>{
+      'id': 'crf-${_uuid.v4()}',
+      'schoolId': schoolId,
+      'studentId': studentId.trim(),
+      if (targetStudentId != null && targetStudentId.trim().isNotEmpty) 'targetStudentId': targetStudentId.trim(),
+      'creditType': type,
+      'amountTzs': amountTzs,
+      'reason': reason.trim(),
+      'status': 'PENDING_APPROVAL',
+      'requestedBy': actorUserId,
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
+    };
+    _creditRefunds.insert(0, record);
+    return Map<String, dynamic>.from(record);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> listCreditRefunds(String schoolId) async =>
+      _creditRefunds.where((r) => r['schoolId'] == schoolId).map((r) => Map<String, dynamic>.from(r)).toList();
+
+  @override
+  Future<Map<String, dynamic>> decideCreditRefund({
+    required String schoolId,
+    required String creditRefundId,
+    required String actorUserId,
+    required bool approve,
+    String? notes,
+  }) async {
+    final idx = _creditRefunds.indexWhere((r) => r['schoolId'] == schoolId && r['id'] == creditRefundId);
+    if (idx < 0) throw StateError('Credit/refund request not found');
+    final current = _creditRefunds[idx];
+    if (current['requestedBy'] == actorUserId) {
+      throw StateError('Segregation of Duties violation: requestor cannot approve own credit/refund');
+    }
+    if (current['status'] != 'PENDING_APPROVAL') {
+      throw StateError('Credit/refund request is already decided (${current['status']})');
+    }
+    final amount = ((current['amountTzs'] as num?) ?? 0).toDouble();
+    final type = '${current['creditType']}';
+    Map<String, dynamic>? appliedTransfer;
+    if (approve && type == 'TRANSFER') {
+      final targetStudentId = '${current['targetStudentId'] ?? ''}';
+      final targetInvoices = _invoices.where((i) => i.studentId == targetStudentId).toList();
+      if (targetInvoices.isEmpty) {
+        throw StateError('Target student has no open invoice for transfer');
+      }
+      final open = targetInvoices.where((i) => i.amountDue - i.amountPaid > 0.01).firstOrNull ?? targetInvoices.first;
+      appliedTransfer = await registerPayment(
+        invoiceId: open.id,
+        amount: amount,
+        method: 'CREDIT_TRANSFER',
+        receiverUserId: actorUserId,
+        schoolId: schoolId,
+        actorUserId: actorUserId,
+      );
+    } else if (approve && type == 'REFUND') {
+      await _ensureAccounts(schoolId);
+      await _postJournalEntry(
+        schoolId: schoolId,
+        entryId: 'je-refund-$creditRefundId',
+        referenceType: 'REFUND',
+        referenceId: creditRefundId,
+        description: 'Fee overpayment refund (${current['studentId']})',
+        actorUserId: actorUserId,
+        lines: [
+          {'account': SchoolChartOfAccounts.feeIncomeAccount, 'debit': amount, 'credit': 0.0},
+          {'account': SchoolChartOfAccounts.bankAccount, 'debit': 0.0, 'credit': amount},
+        ],
+      );
+    }
+    final updated = <String, dynamic>{
+      ...current,
+      'status': approve ? 'APPROVED' : 'REJECTED',
+      'decidedBy': actorUserId,
+      'decisionNotes': notes?.trim() ?? '',
+      'decidedAt': DateTime.now().toUtc().toIso8601String(),
+      if (appliedTransfer != null) 'transferPayment': appliedTransfer,
+    };
+    _creditRefunds[idx] = updated;
+    return Map<String, dynamic>.from(updated);
+  }
 }
 
 class MysqlFinanceRepository implements FinanceRepository {
@@ -478,6 +746,372 @@ class MysqlFinanceRepository implements FinanceRepository {
         'isActive': (data['isActive'] ?? '1') == '1' || data['isActive'] == 1,
       };
     }).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> upsertAccount({
+    required String schoolId,
+    required String code,
+    required String name,
+    required String type,
+    required String normalBalance,
+    bool isActive = true,
+  }) async {
+    await _ensureAccountsSeeded(schoolId);
+    final normalizedCode = code.trim();
+    final normalizedName = name.trim();
+    final normalizedType = type.trim().toUpperCase();
+    final normalizedNormal = normalBalance.trim().toUpperCase();
+    if (normalizedCode.isEmpty || normalizedName.isEmpty) {
+      throw StateError('Account code and name are required');
+    }
+    if (!const {'ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENSE'}.contains(normalizedType)) {
+      throw StateError('Invalid account type: $normalizedType');
+    }
+    if (normalizedNormal != 'DEBIT' && normalizedNormal != 'CREDIT') {
+      throw StateError('normalBalance must be DEBIT or CREDIT');
+    }
+    final conn = await _db.connection();
+    await conn.execute(
+      '''
+      INSERT INTO finance_accounts (school_id, account_code, account_name, account_type, normal_balance, is_active)
+      VALUES (:schoolId, :code, :name, :type, :normalBalance, :isActive)
+      ON DUPLICATE KEY UPDATE
+        account_name = VALUES(account_name),
+        account_type = VALUES(account_type),
+        normal_balance = VALUES(normal_balance),
+        is_active = VALUES(is_active)
+      ''',
+      {
+        'schoolId': schoolId,
+        'code': normalizedCode,
+        'name': normalizedName,
+        'type': normalizedType,
+        'normalBalance': normalizedNormal,
+        'isActive': isActive ? 1 : 0,
+      },
+    );
+    return {
+      'schoolId': schoolId,
+      'code': normalizedCode,
+      'name': normalizedName,
+      'type': normalizedType,
+      'normalBalance': normalizedNormal,
+      'isActive': isActive,
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>?> findPaymentById(String schoolId, String paymentId) async {
+    final conn = await _db.connection();
+    final res = await conn.execute(
+      '''
+      SELECT p.id, p.invoice_id, p.amount, p.method, p.control_number, p.status,
+             p.paid_at, p.reference_no, p.received_by_user_id,
+             i.invoice_no, s.id AS student_id,
+             CONCAT_WS(' ', s.first_name, s.last_name) AS student_name
+      FROM payments p
+      JOIN invoices i ON i.id = p.invoice_id
+      JOIN students s ON s.id = i.student_id
+      WHERE p.id = :id AND s.school_id = :schoolId
+      LIMIT 1
+      ''',
+      {'id': paymentId, 'schoolId': schoolId},
+    );
+    if (res.rows.isEmpty) return null;
+    final d = res.rows.first.assoc();
+    return {
+      'id': d['id'] ?? '',
+      'schoolId': schoolId,
+      'invoiceId': d['invoice_id'] ?? '',
+      'invoiceNo': d['invoice_no'] ?? '',
+      'studentId': d['student_id'] ?? '',
+      'studentName': d['student_name'] ?? '',
+      'amount': double.tryParse('${d['amount'] ?? 0}') ?? 0,
+      'method': d['method'] ?? 'CASH',
+      'controlNumber': d['control_number'],
+      'status': d['status'] ?? 'POSTED',
+      'paidAt': d['paid_at']?.toString() ?? '',
+      'referenceNo': d['reference_no'],
+      'receivedByUserId': d['received_by_user_id'],
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> submitCashCloseout({
+    required String schoolId,
+    required String cashierId,
+    required double countedCashTzs,
+    String? date,
+    String? notes,
+  }) async {
+    if (countedCashTzs < 0) throw StateError('countedCashTzs cannot be negative');
+    final closeoutDate = (date ?? '').trim().isNotEmpty
+        ? date!.trim()
+        : DateTime.now().toUtc().toIso8601String().substring(0, 10);
+    final daily = await dailyCashCollectionReport(schoolId, date: closeoutDate);
+    final byMethod = (daily['byMethodTzs'] as Map?) ?? const {};
+    final expectedCash = ((byMethod['CASH'] as num?) ?? 0).toDouble();
+    final variance = double.parse((countedCashTzs - expectedCash).toStringAsFixed(2));
+    final id = 'cls-${_uuid.v4()}';
+    final conn = await _db.connection();
+    await conn.execute(
+      '''
+      INSERT INTO finance_cash_closeouts
+        (id, school_id, cashier_id, closeout_date, expected_cash_tzs, counted_cash_tzs, variance_tzs, status, notes, created_at)
+      VALUES
+        (:id, :schoolId, :cashierId, :cdate, :exp, :cnt, :var, 'PENDING_APPROVAL', :notes, NOW())
+      ''',
+      {
+        'id': id,
+        'schoolId': schoolId,
+        'cashierId': cashierId,
+        'cdate': closeoutDate,
+        'exp': expectedCash.toStringAsFixed(2),
+        'cnt': countedCashTzs.toStringAsFixed(2),
+        'var': variance.toStringAsFixed(2),
+        'notes': notes?.trim() ?? '',
+      },
+    );
+    return {
+      'id': id,
+      'schoolId': schoolId,
+      'cashierId': cashierId,
+      'closeoutDate': closeoutDate,
+      'expectedCashTzs': expectedCash,
+      'countedCashTzs': countedCashTzs,
+      'varianceTzs': variance,
+      'status': 'PENDING_APPROVAL',
+      'notes': notes?.trim() ?? '',
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
+    };
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> listCashCloseouts(String schoolId) async {
+    final conn = await _db.connection();
+    final res = await conn.execute(
+      '''
+      SELECT id, school_id, cashier_id, closeout_date, expected_cash_tzs, counted_cash_tzs,
+             variance_tzs, status, notes, reviewed_by, review_notes, reviewed_at, created_at
+      FROM finance_cash_closeouts
+      WHERE school_id = :schoolId
+      ORDER BY created_at DESC
+      LIMIT 100
+      ''',
+      {'schoolId': schoolId},
+    );
+    return res.rows.map((r) {
+      final d = r.assoc();
+      return {
+        'id': d['id'] ?? '',
+        'schoolId': d['school_id'] ?? schoolId,
+        'cashierId': d['cashier_id'] ?? '',
+        'closeoutDate': d['closeout_date'] ?? '',
+        'expectedCashTzs': double.tryParse('${d['expected_cash_tzs'] ?? 0}') ?? 0,
+        'countedCashTzs': double.tryParse('${d['counted_cash_tzs'] ?? 0}') ?? 0,
+        'varianceTzs': double.tryParse('${d['variance_tzs'] ?? 0}') ?? 0,
+        'status': d['status'] ?? 'PENDING_APPROVAL',
+        'notes': d['notes'] ?? '',
+        if (d['reviewed_by'] != null) 'reviewedBy': d['reviewed_by'],
+        if (d['review_notes'] != null) 'reviewNotes': d['review_notes'],
+        if (d['reviewed_at'] != null) 'reviewedAt': d['reviewed_at'].toString(),
+        'createdAt': d['created_at']?.toString() ?? '',
+      };
+    }).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> decideCashCloseout({
+    required String schoolId,
+    required String closeoutId,
+    required String actorUserId,
+    required bool approve,
+    String? notes,
+  }) async {
+    final rows = await listCashCloseouts(schoolId);
+    final current = rows.where((c) => c['id'] == closeoutId).firstOrNull;
+    if (current == null) throw StateError('Cash closeout not found');
+    if (current['cashierId'] == actorUserId) {
+      throw StateError('Segregation of Duties violation: cashier cannot approve own drawer closeout');
+    }
+    if (current['status'] != 'PENDING_APPROVAL') {
+      throw StateError('Cash closeout is already decided (${current['status']})');
+    }
+    final nextStatus = approve ? 'APPROVED' : 'REJECTED';
+    final conn = await _db.connection();
+    await conn.execute(
+      '''
+      UPDATE finance_cash_closeouts
+      SET status = :status, reviewed_by = :actor, review_notes = :notes, reviewed_at = NOW()
+      WHERE id = :id AND school_id = :schoolId
+      ''',
+      {'id': closeoutId, 'schoolId': schoolId, 'status': nextStatus, 'actor': actorUserId, 'notes': notes?.trim() ?? ''},
+    );
+    return {
+      ...current,
+      'status': nextStatus,
+      'reviewedBy': actorUserId,
+      'reviewNotes': notes?.trim() ?? '',
+      'reviewedAt': DateTime.now().toUtc().toIso8601String(),
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> requestCreditRefund({
+    required String schoolId,
+    required String studentId,
+    required String creditType,
+    required double amountTzs,
+    required String reason,
+    required String actorUserId,
+    String? targetStudentId,
+  }) async {
+    final type = creditType.trim().toUpperCase();
+    if (type != 'REFUND' && type != 'TRANSFER' && type != 'CREDIT_CARRYOVER') {
+      throw StateError('creditType must be REFUND, TRANSFER, or CREDIT_CARRYOVER');
+    }
+    if (studentId.trim().isEmpty || amountTzs <= 0) {
+      throw StateError('studentId and positive amountTzs are required');
+    }
+    if (type == 'TRANSFER' && (targetStudentId == null || targetStudentId.trim().isEmpty)) {
+      throw StateError('targetStudentId is required for sibling balance transfer');
+    }
+    final id = 'crf-${_uuid.v4()}';
+    final conn = await _db.connection();
+    await conn.execute(
+      '''
+      INSERT INTO finance_credit_refunds
+        (id, school_id, student_id, target_student_id, credit_type, amount_tzs, reason, status, requested_by, created_at)
+      VALUES
+        (:id, :schoolId, :sid, :tsid, :ctype, :amt, :reason, 'PENDING_APPROVAL', :actor, NOW())
+      ''',
+      {
+        'id': id,
+        'schoolId': schoolId,
+        'sid': studentId.trim(),
+        'tsid': targetStudentId?.trim().isEmpty == true ? null : targetStudentId?.trim(),
+        'ctype': type,
+        'amt': amountTzs.toStringAsFixed(2),
+        'reason': reason.trim(),
+        'actor': actorUserId,
+      },
+    );
+    return {
+      'id': id,
+      'schoolId': schoolId,
+      'studentId': studentId.trim(),
+      if (targetStudentId != null && targetStudentId.trim().isNotEmpty) 'targetStudentId': targetStudentId.trim(),
+      'creditType': type,
+      'amountTzs': amountTzs,
+      'reason': reason.trim(),
+      'status': 'PENDING_APPROVAL',
+      'requestedBy': actorUserId,
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
+    };
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> listCreditRefunds(String schoolId) async {
+    final conn = await _db.connection();
+    final res = await conn.execute(
+      '''
+      SELECT id, school_id, student_id, target_student_id, credit_type, amount_tzs, reason,
+             status, requested_by, decided_by, decision_notes, decided_at, created_at
+      FROM finance_credit_refunds
+      WHERE school_id = :schoolId
+      ORDER BY created_at DESC
+      LIMIT 100
+      ''',
+      {'schoolId': schoolId},
+    );
+    return res.rows.map((r) {
+      final d = r.assoc();
+      return {
+        'id': d['id'] ?? '',
+        'schoolId': d['school_id'] ?? schoolId,
+        'studentId': d['student_id'] ?? '',
+        if (d['target_student_id'] != null) 'targetStudentId': d['target_student_id'],
+        'creditType': d['credit_type'] ?? 'REFUND',
+        'amountTzs': double.tryParse('${d['amount_tzs'] ?? 0}') ?? 0,
+        'reason': d['reason'] ?? '',
+        'status': d['status'] ?? 'PENDING_APPROVAL',
+        'requestedBy': d['requested_by'] ?? '',
+        if (d['decided_by'] != null) 'decidedBy': d['decided_by'],
+        if (d['decision_notes'] != null) 'decisionNotes': d['decision_notes'],
+        if (d['decided_at'] != null) 'decidedAt': d['decided_at'].toString(),
+        'createdAt': d['created_at']?.toString() ?? '',
+      };
+    }).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> decideCreditRefund({
+    required String schoolId,
+    required String creditRefundId,
+    required String actorUserId,
+    required bool approve,
+    String? notes,
+  }) async {
+    final rows = await listCreditRefunds(schoolId);
+    final current = rows.where((r) => r['id'] == creditRefundId).firstOrNull;
+    if (current == null) throw StateError('Credit/refund request not found');
+    if (current['requestedBy'] == actorUserId) {
+      throw StateError('Segregation of Duties violation: requestor cannot approve own credit/refund');
+    }
+    if (current['status'] != 'PENDING_APPROVAL') {
+      throw StateError('Credit/refund request is already decided (${current['status']})');
+    }
+    final amount = ((current['amountTzs'] as num?) ?? 0).toDouble();
+    final type = '${current['creditType']}';
+    Map<String, dynamic>? appliedTransfer;
+    final conn = await _db.connection();
+    if (approve && type == 'TRANSFER') {
+      final targetStudentId = '${current['targetStudentId'] ?? ''}';
+      final invs = (await listInvoicesForSchool(schoolId)).where((i) => i.studentId == targetStudentId).toList();
+      if (invs.isEmpty) throw StateError('Target student has no open invoice for transfer');
+      final open = invs.where((i) => i.amountDue - i.amountPaid > 0.01).firstOrNull ?? invs.first;
+      appliedTransfer = await registerPayment(
+        invoiceId: open.id,
+        amount: amount,
+        method: 'BANK',
+        receiverUserId: actorUserId,
+        schoolId: schoolId,
+        actorUserId: actorUserId,
+      );
+    } else if (approve && type == 'REFUND') {
+      await _ensureAccountsSeeded(schoolId);
+      await _postJournalEntry(
+        conn: conn,
+        schoolId: schoolId,
+        entryId: 'je-refund-$creditRefundId',
+        referenceType: 'REFUND',
+        referenceId: creditRefundId,
+        description: 'Fee overpayment refund (${current['studentId']})',
+        actorUserId: actorUserId,
+        lines: [
+          {'account': SchoolChartOfAccounts.feeIncomeAccount, 'debit': amount, 'credit': 0.0},
+          {'account': SchoolChartOfAccounts.bankAccount, 'debit': 0.0, 'credit': amount},
+        ],
+      );
+    }
+    final nextStatus = approve ? 'APPROVED' : 'REJECTED';
+    await conn.execute(
+      '''
+      UPDATE finance_credit_refunds
+      SET status = :status, decided_by = :actor, decision_notes = :notes, decided_at = NOW()
+      WHERE id = :id AND school_id = :schoolId
+      ''',
+      {'id': creditRefundId, 'schoolId': schoolId, 'status': nextStatus, 'actor': actorUserId, 'notes': notes?.trim() ?? ''},
+    );
+    return {
+      ...current,
+      'status': nextStatus,
+      'decidedBy': actorUserId,
+      'decisionNotes': notes?.trim() ?? '',
+      'decidedAt': DateTime.now().toUtc().toIso8601String(),
+      if (appliedTransfer != null) 'transferPayment': appliedTransfer,
+    };
   }
 
   Future<void> _ensureAccountsSeeded(String schoolId) async {
@@ -513,7 +1147,7 @@ class MysqlFinanceRepository implements FinanceRepository {
       final result = await conn.execute(
         '''
         SELECT i.id, i.student_id, i.invoice_no, i.amount_due, i.amount_paid, i.status,
-               s.bank_control_number,
+               i.due_date, s.bank_control_number,
                CONCAT(s.first_name, ' ', s.last_name) AS student_name
         FROM invoices i
         JOIN students s ON s.id = i.student_id
@@ -546,7 +1180,7 @@ class MysqlFinanceRepository implements FinanceRepository {
       final result = await conn.execute(
         '''
         SELECT i.id, i.student_id, i.invoice_no, i.amount_due, i.amount_paid, i.status,
-               s.bank_control_number,
+               i.due_date, s.bank_control_number,
                CONCAT(s.first_name, ' ', s.last_name) AS student_name
         FROM invoices i
         JOIN students s ON s.id = i.student_id
@@ -580,6 +1214,7 @@ class MysqlFinanceRepository implements FinanceRepository {
         amountPaid: double.tryParse(data['amount_paid'] ?? '0') ?? 0,
         status: data['status'] ?? 'PENDING',
         bankControlNumber: data['bank_control_number']?.toString(),
+        dueDate: data['due_date']?.toString(),
       );
     }).toList();
   }
@@ -591,7 +1226,7 @@ class MysqlFinanceRepository implements FinanceRepository {
       final result = await conn.execute(
         '''
         SELECT i.id, i.student_id, i.invoice_no, i.amount_due, i.amount_paid, i.status,
-               s.bank_control_number,
+               i.due_date, s.bank_control_number,
                CONCAT(s.first_name, ' ', s.last_name) AS student_name
         FROM invoices i
         JOIN students s ON s.id = i.student_id

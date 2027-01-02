@@ -129,6 +129,7 @@ import 'package:school_erp_app/src/features/finance/presentation/finance_invoice
 import 'package:school_erp_app/src/features/finance/presentation/finance_payment_page.dart';
 import 'package:school_erp_app/src/features/finance/presentation/finance_extended_pages.dart';
 import 'package:school_erp_app/src/features/finance/presentation/finance_sod_workspace_page.dart';
+import 'package:school_erp_app/src/features/finance/presentation/finance_statements_page.dart';
 import 'package:school_erp_app/src/features/school_director/presentation/school_director_audit_page.dart';
 import 'package:school_erp_app/src/features/health/presentation/health_hub_page.dart';
 import 'package:school_erp_app/src/features/kitchen/presentation/kitchen_hub_page.dart';
@@ -684,6 +685,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(path: 'journal', builder: (_, __) => const FinanceJournalPage()),
               GoRoute(path: 'chart-of-accounts', builder: (_, __) => const FinanceChartOfAccountsPage()),
               GoRoute(path: 'billing-runs', builder: (_, __) => const FinanceBillingRunsPage()),
+              GoRoute(path: 'statements', builder: (_, __) => const FinanceStatementsPage()),
               GoRoute(
                 path: 'pending-admissions',
                 builder: (_, __) => const StudentPendingAssignmentsPage(area: StudentAssignmentArea.finance),

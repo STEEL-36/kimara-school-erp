@@ -15,6 +15,13 @@ abstract class FeeAdjustmentsRepository {
     String status = 'ACTIVE',
   });
 
+  Future<Map<String, dynamic>> decide({
+    required String schoolId,
+    required String adjustmentId,
+    required bool approve,
+    String? reason,
+  });
+
   Future<double> totalForStudent(String studentId);
 
   void reset();
@@ -47,6 +54,27 @@ class InMemoryFeeAdjustmentsRepository implements FeeAdjustmentsRepository {
       if (studentId != null && studentId.isNotEmpty && a['studentId'] != studentId) return false;
       return true;
     }).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> decide({
+    required String schoolId,
+    required String adjustmentId,
+    required bool approve,
+    String? reason,
+  }) async {
+    final idx = _adjustments.indexWhere((a) => a['schoolId'] == schoolId && a['id'] == adjustmentId);
+    if (idx < 0) throw StateError('Fee adjustment not found');
+    final nextStatus = approve ? 'ACTIVE' : 'REJECTED';
+    final existingReason = '${_adjustments[idx]['reason'] ?? ''}';
+    final updated = {
+      ..._adjustments[idx],
+      'status': nextStatus,
+      if (!approve && reason != null && reason.trim().isNotEmpty)
+        'reason': '$existingReason [Rejected: ${reason.trim()}]',
+    };
+    _adjustments[idx] = updated;
+    return updated;
   }
 
   @override
@@ -126,6 +154,29 @@ class MysqlFeeAdjustmentsRepository implements FeeAdjustmentsRepository {
       data['createdAt'] = data['createdAt']?.toString();
       return data;
     }).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>> decide({
+    required String schoolId,
+    required String adjustmentId,
+    required bool approve,
+    String? reason,
+  }) async {
+    final conn = await _db.connection();
+    final nextStatus = approve ? 'ACTIVE' : 'REJECTED';
+    await conn.execute(
+      '''
+      UPDATE fee_adjustments
+      SET status = :status
+      WHERE id = :id AND school_id = :schoolId
+      ''',
+      {'id': adjustmentId, 'schoolId': schoolId, 'status': nextStatus},
+    );
+    final rows = await list(schoolId);
+    final updated = rows.where((r) => r['id'] == adjustmentId).firstOrNull;
+    if (updated == null) throw StateError('Fee adjustment not found');
+    return updated;
   }
 
   @override

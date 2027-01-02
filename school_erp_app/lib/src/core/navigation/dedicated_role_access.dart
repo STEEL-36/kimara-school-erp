@@ -629,6 +629,7 @@ List<DedicatedRoleNavLink> dedicatedRoleNavLinks(UserRole role) {
         DedicatedRoleNavLink(label: 'Chief Control Desk', route: '/finance/operations', icon: Icons.verified_user_outlined),
         DedicatedRoleNavLink(label: 'Billing & Fees', route: '/finance', icon: Icons.category_outlined),
         DedicatedRoleNavLink(label: 'General Ledger', route: '/finance/journal', icon: Icons.account_balance_outlined),
+        DedicatedRoleNavLink(label: 'Statements & AR', route: '/finance/statements', icon: Icons.analytics_outlined),
         DedicatedRoleNavLink(label: 'Payroll & Statutory', route: '/hr/payroll', icon: Icons.payments_outlined),
         DedicatedRoleNavLink(label: 'Financial Reports', route: '/reports', icon: Icons.assessment_outlined),
       ]);

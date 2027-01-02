@@ -36,9 +36,50 @@ class EnterpriseSuiteService {
   final List<Map<String, dynamic>> _glEntries = [];
   int _seq = 0;
   Future<void> Function(String schoolId, String isoDate)? _assertOpenPeriod;
+  Future<List<Map<String, dynamic>>> Function(String schoolId)? _budgetProvider;
 
   void bindFiscalPeriodGuard(Future<void> Function(String schoolId, String isoDate)? guard) {
     _assertOpenPeriod = guard;
+  }
+
+  void bindBudgetProvider(Future<List<Map<String, dynamic>>> Function(String schoolId)? provider) {
+    _budgetProvider = provider;
+  }
+
+  Future<Map<String, dynamic>?> _checkDepartmentBudget(
+    String schoolId, {
+    required String department,
+    required double amountTzs,
+    bool allowOverride = false,
+  }) async {
+    if (_budgetProvider == null || department.trim().isEmpty || amountTzs <= 0) return null;
+    final budgets = await _budgetProvider!(schoolId);
+    final deptKey = department.trim().toLowerCase();
+    final matching = budgets.where((b) => '${b['department'] ?? ''}'.trim().toLowerCase() == deptKey).toList();
+    if (matching.isEmpty) return null;
+    final allocated = matching.fold<double>(0, (s, b) => s + (((b['allocatedTzs'] as num?) ?? 0).toDouble()));
+    final existingPos = await listPurchaseOrders(schoolId);
+    final committed = existingPos
+        .where((p) =>
+            '${p['department'] ?? ''}'.trim().toLowerCase() == deptKey &&
+            '${p['status'] ?? ''}'.toUpperCase() != 'REJECTED')
+        .fold<double>(0, (s, p) => s + (((p['totalTzs'] as num?) ?? 0).toDouble()));
+    final projected = committed + amountTzs;
+    final overBy = projected - allocated;
+    if (overBy > 0.01 && !allowOverride) {
+      throw StateError(
+        'Budget overrun blocked for "$department": allocated TZS ${allocated.toStringAsFixed(0)}, '
+        'already committed TZS ${committed.toStringAsFixed(0)}, requested TZS ${amountTzs.toStringAsFixed(0)}.',
+      );
+    }
+    return {
+      'department': department,
+      'allocatedTzs': allocated,
+      'committedTzs': committed,
+      'projectedTzs': projected,
+      'overrunTzs': overBy > 0 ? overBy : 0,
+      'overridden': overBy > 0.01 && allowOverride,
+    };
   }
 
   String _nextId(String prefix) => '$prefix-${DateTime.now().microsecondsSinceEpoch}-${++_seq}';
@@ -1168,6 +1209,13 @@ class EnterpriseSuiteService {
     );
     final total = ((body['totalTzs'] as num?)?.toDouble()) ?? computedTotal;
     final submitNow = body['submitNow'] == true;
+    final dept = '${body['department'] ?? 'General'}';
+    final budgetCheck = await _checkDepartmentBudget(
+      schoolId,
+      department: dept,
+      amountTzs: total,
+      allowOverride: body['allowOverBudgetOverride'] == true,
+    );
     final status = submitNow
         ? 'SUBMITTED'
         : ('${body['status'] ?? 'DRAFT'}'.toUpperCase() == 'PENDING_APPROVAL' ? 'SUBMITTED' : 'DRAFT');
@@ -1176,11 +1224,12 @@ class EnterpriseSuiteService {
       'schoolId': schoolId,
       'vendorId': body['vendorId']?.toString(),
       'vendorName': '${body['vendorName'] ?? ''}',
-      'department': '${body['department'] ?? 'General'}',
+      'department': dept,
       'items': items,
       'totalTzs': total,
       'status': status,
       'createdBy': actorId,
+      if (budgetCheck != null) 'budgetCheck': budgetCheck,
       if (status == 'SUBMITTED') 'submittedBy': actorId,
       if (status == 'SUBMITTED') 'submittedAt': DateTime.now().toUtc().toIso8601String(),
     };
@@ -1506,6 +1555,14 @@ class EnterpriseSuiteService {
     if (payeeName.isEmpty || amount <= 0) {
       throw ArgumentError('payeeName and positive amountTzs are required');
     }
+    if ((poId == null || poId.isEmpty) && body['department'] != null) {
+      await _checkDepartmentBudget(
+        schoolId,
+        department: '${body['department']}',
+        amountTzs: amount,
+        allowOverride: body['allowOverBudgetOverride'] == true,
+      );
+    }
     final status = body['submitNow'] == false ? 'DRAFT' : 'SUBMITTED';
     final record = {
       'id': _nextId('pv'),
@@ -1706,6 +1763,78 @@ class EnterpriseSuiteService {
       return res.rows.map((r) => _normalizeMap(r.assoc())).toList();
     }
     return _assets.where((a) => a['schoolId'] == schoolId).toList();
+  }
+
+  Future<Map<String, dynamic>> disposeAsset(
+    String schoolId,
+    String actorId,
+    String assetId,
+    Map<String, dynamic> body,
+  ) async {
+    final assets = await listAssets(schoolId);
+    final asset = assets.where((a) => a['id'] == assetId).firstOrNull;
+    if (asset == null) throw StateError('Asset not found');
+    if ('${asset['status'] ?? ''}'.toUpperCase() == 'DISPOSED') {
+      throw StateError('Asset is already disposed');
+    }
+    final cost = ((asset['purchaseCostTzs'] as num?) ?? 0).toDouble();
+    final proceeds = ((body['proceedsTzs'] as num?) ?? 0).toDouble();
+    if (proceeds < 0) throw ArgumentError('proceedsTzs cannot be negative');
+    final disposalDate = '${body['disposalDate'] ?? DateTime.now().toUtc().toIso8601String().substring(0, 10)}';
+    final reason = '${body['reason'] ?? 'Asset disposal'}'.trim();
+
+    Map<String, dynamic>? glEntry;
+    if (cost > 0 || proceeds > 0) {
+      final lines = <Map<String, dynamic>>[];
+      if (proceeds > 0) {
+        lines.add({'accountCode': '1100', 'debit': proceeds, 'credit': 0});
+      }
+      if (cost > 0) {
+        lines.add({'accountCode': '1500', 'debit': 0, 'credit': cost});
+      }
+      final diff = double.parse((cost - proceeds).toStringAsFixed(2));
+      if (diff > 0.01) {
+        lines.add({'accountCode': '5300', 'debit': diff, 'credit': 0});
+      } else if (diff < -0.01) {
+        lines.add({'accountCode': '4200', 'debit': 0, 'credit': diff.abs()});
+      }
+      if (lines.length >= 2) {
+        glEntry = await postGlJournalEntry(schoolId, actorId, {
+          'entryDate': disposalDate,
+          'reference': 'DISP-${asset['assetTag'] ?? assetId}',
+          'description': 'Asset disposal (${asset['name']}): $reason',
+          'lines': lines,
+        });
+      }
+    }
+
+    if (_db != null) {
+      await _db.execute(
+        "UPDATE school_assets SET status = 'DISPOSED' WHERE id = :id AND school_id = :schoolId",
+        {'id': assetId, 'schoolId': schoolId},
+      );
+      return {
+        ...asset,
+        'status': 'DISPOSED',
+        'disposalDate': disposalDate,
+        'proceedsTzs': proceeds,
+        'disposalReason': reason,
+        'disposedBy': actorId,
+        if (glEntry != null) 'journalEntry': glEntry,
+      };
+    }
+    final idx = _assets.indexWhere((a) => a['id'] == assetId && a['schoolId'] == schoolId);
+    final updated = {
+      ..._assets[idx],
+      'status': 'DISPOSED',
+      'disposalDate': disposalDate,
+      'proceedsTzs': proceeds,
+      'disposalReason': reason,
+      'disposedBy': actorId,
+      if (glEntry != null) 'journalEntry': glEntry,
+    };
+    _assets[idx] = updated;
+    return updated;
   }
 
   Future<Map<String, dynamic>> postGlJournalEntry(String schoolId, String actorId, Map<String, dynamic> body) async {

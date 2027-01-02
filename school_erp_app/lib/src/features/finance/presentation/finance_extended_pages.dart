@@ -45,12 +45,33 @@ class FinanceScholarshipsPage extends ConsumerWidget {
             separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.sm),
             itemBuilder: (_, i) {
               final a = items[i];
+              final status = a['status'] as String? ?? l10n.activeLabel;
               return Card(
                 child: ListTile(
                   title: Text('${a['type']} · TZS ${a['amountTzs']}'),
                   subtitle: Text(l10n.financeStudentWithReason('${a['studentId']}', '${a['reason'] ?? ''}')),
                   isThreeLine: true,
-                  trailing: Chip(label: Text(a['status'] as String? ?? l10n.activeLabel)),
+                  trailing: status == 'PENDING_APPROVAL'
+                      ? Wrap(
+                          spacing: 6,
+                          children: [
+                            FilledButton.tonal(
+                              onPressed: () async {
+                                await ref.read(financeRepositoryProvider).decideAdjustment('${a['id']}', approve: true);
+                                ref.invalidate(feeAdjustmentsProvider);
+                              },
+                              child: const Text('Approve'),
+                            ),
+                            TextButton(
+                              onPressed: () async {
+                                await ref.read(financeRepositoryProvider).decideAdjustment('${a['id']}', approve: false);
+                                ref.invalidate(feeAdjustmentsProvider);
+                              },
+                              child: const Text('Reject'),
+                            ),
+                          ],
+                        )
+                      : Chip(label: Text(status)),
                 ),
               );
             },
@@ -98,6 +119,7 @@ class FinanceScholarshipsPage extends ConsumerWidget {
       'type': type,
       'amountTzs': double.tryParse(amountCtrl.text.trim()) ?? 0,
       'reason': reasonCtrl.text.trim(),
+      'status': 'PENDING_APPROVAL',
     });
     ref.invalidate(feeAdjustmentsProvider);
   }
@@ -258,6 +280,13 @@ class FinanceChartOfAccountsPage extends ConsumerWidget {
       title: l10n.financeChartOfAccountsTitle,
       subtitle: l10n.financeChartOfAccountsSubtitle,
       showBack: true,
+      actions: [
+        FilledButton.icon(
+          onPressed: () => _addAccount(context, ref),
+          icon: const Icon(Icons.add, size: 18),
+          label: const Text('Add Account'),
+        ),
+      ],
       child: accountsAsync.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (e, _) => ErpEmptyState(title: l10n.errorLabel, error: e, icon: Icons.error_outline),
@@ -303,5 +332,46 @@ class FinanceChartOfAccountsPage extends ConsumerWidget {
         },
       ),
     );
+  }
+
+  Future<void> _addAccount(BuildContext context, WidgetRef ref) async {
+    final codeCtrl = TextEditingController();
+    final nameCtrl = TextEditingController();
+    var type = 'EXPENSE';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('Add / Update GL Account'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: codeCtrl, decoration: const InputDecoration(labelText: 'Account Code')),
+              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Account Name')),
+              DropdownButtonFormField<String>(
+                initialValue: type,
+                items: const ['ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENSE']
+                    .map((t) => DropdownMenuItem(value: t, child: Text(t)))
+                    .toList(),
+                onChanged: (v) => setS(() => type = v ?? type),
+                decoration: const InputDecoration(labelText: 'Account Type'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true) return;
+    await ref.read(financeRepositoryProvider).upsertAccount({
+      'code': codeCtrl.text.trim(),
+      'name': nameCtrl.text.trim(),
+      'type': type,
+      'normalBalance': (type == 'ASSET' || type == 'EXPENSE') ? 'DEBIT' : 'CREDIT',
+    });
+    ref.invalidate(chartOfAccountsProvider);
   }
 }
