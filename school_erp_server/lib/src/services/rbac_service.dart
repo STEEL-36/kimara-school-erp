@@ -403,6 +403,9 @@ class RbacService {
         {ErpRole.academicMaster, ErpRole.classTeacher, ErpRole.teacher, ErpRole.disciplineOfficer}.contains(role);
   }
 
+  bool canReportStudentToDiscipline(ErpRole role) =>
+      role != ErpRole.parent && role != ErpRole.student;
+
   bool canAccessDisciplineOfficer(ErpRole role) => _isOperationalLead(role) || role == ErpRole.disciplineOfficer;
 
   bool canManageDisciplineOfficer(ErpRole role) => role == ErpRole.disciplineOfficer || _isOperationalLead(role);

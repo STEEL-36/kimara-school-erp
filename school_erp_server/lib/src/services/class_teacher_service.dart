@@ -6,6 +6,7 @@ import 'package:school_erp_server/src/repositories/attendance_records_repository
 import 'package:school_erp_server/src/repositories/class_teacher_repository.dart';
 import 'package:school_erp_server/src/repositories/student_repository.dart';
 import 'package:school_erp_server/src/services/attendance_write_service.dart';
+import 'package:school_erp_server/src/services/discipline_officer_service.dart';
 import 'package:school_erp_server/src/services/staff_assignment_sync.dart';
 import 'package:school_erp_server/src/services/staff_scope_service.dart';
 import 'package:school_erp_server/src/tenant/academic_unit_filter.dart';
@@ -33,6 +34,11 @@ class ClassTeacherService {
   final AttendanceReadService _attendanceRead;
   final StaffAssignmentSync? _assignmentSync;
   final AcademicStructureRepository Function(String schoolId)? _academicRepoFactory;
+  DisciplineOfficerService? _discipline;
+
+  void bindDisciplineOfficer(DisciplineOfficerService? service) {
+    _discipline = service;
+  }
 
   Future<ClassTeacherAssignment?> _resolveAssignment(TenantContext tenant) async {
     await _assignmentSync?.trySyncForUser(tenant.activeSchoolId, tenant.userId);
@@ -195,7 +201,23 @@ class ClassTeacherService {
       await _assertStudentInClass(tenant, tenant.userId, studentId);
     }
     final id = body['id'] as String? ?? 'disc-${DateTime.now().millisecondsSinceEpoch}';
-    return _classTeacherRepo.saveDiscipline(ClassDisciplineRecord.fromJson({...body, 'id': id}));
+    final saved = await _classTeacherRepo.saveDiscipline(ClassDisciplineRecord.fromJson({...body, 'id': id}));
+    if (_discipline != null && body['forwardToDisciplineOffice'] != false) {
+      await _discipline!.submitStaffReport(
+        schoolId: tenant.activeSchoolId,
+        reporterUserId: tenant.userId,
+        reporterName: '${body['reporterName'] ?? 'Class Teacher'}',
+        reporterRole: tenant.activeRole.name,
+        body: {
+          ...body,
+          'studentId': saved.studentId,
+          'studentName': saved.studentName,
+          'incidentCategory': saved.incidentType,
+          'incidentDescription': '${saved.description}${saved.actionTaken.isNotEmpty ? ' (Action: ${saved.actionTaken})' : ''}',
+        },
+      );
+    }
+    return saved;
   }
 
   Future<List<ReportCardRemark>> listRemarks(TenantContext tenant) async {

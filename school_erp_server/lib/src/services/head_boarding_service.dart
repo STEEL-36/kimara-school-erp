@@ -2,12 +2,18 @@ import 'package:school_erp_server/src/models/head_boarding.dart';
 import 'package:school_erp_server/src/models/student_registration.dart';
 import 'package:school_erp_server/src/repositories/head_boarding_repository.dart';
 import 'package:school_erp_server/src/repositories/student_repository.dart';
+import 'package:school_erp_server/src/services/discipline_officer_service.dart';
 
 class HeadBoardingService {
   HeadBoardingService(this._repo, {StudentRepository? students}) : _students = students;
 
   final HeadBoardingRepository _repo;
   final StudentRepository? _students;
+  DisciplineOfficerService? _discipline;
+
+  void bindDisciplineOfficer(DisciplineOfficerService? service) {
+    _discipline = service;
+  }
 
   Future<Map<String, dynamic>> dashboardOverview() async {
     final hostels = await _repo.listHostels();
@@ -180,11 +186,27 @@ class HeadBoardingService {
 
   Future<HostelDisciplineRecord> saveDiscipline(Map<String, dynamic> body) async {
     final id = body['id'] as String? ?? 'dsc-${DateTime.now().millisecondsSinceEpoch}';
-    return _repo.saveDiscipline(HostelDisciplineRecord.fromJson({
+    final saved = await _repo.saveDiscipline(HostelDisciplineRecord.fromJson({
       ...body,
       'id': id,
       'incidentDate': body['incidentDate'] ?? DateTime.now().toIso8601String().split('T').first,
     }));
+    if (_discipline != null && body['forwardToDisciplineOffice'] != false) {
+      await _discipline!.submitStaffReport(
+        schoolId: '${body['schoolId'] ?? 'sch-1'}',
+        reporterUserId: '${body['reporterUserId'] ?? 'head-boarding'}',
+        reporterName: '${body['reporterName'] ?? 'Head of Boarding'}',
+        reporterRole: 'headBoarding',
+        body: {
+          ...body,
+          'studentId': saved.studentId,
+          'studentName': saved.studentName,
+          'incidentCategory': saved.incidentType.isNotEmpty ? saved.incidentType : 'HOSTEL_MISCONDUCT',
+          'incidentDescription': '${saved.description}${saved.actionTaken.isNotEmpty ? ' (Action: ${saved.actionTaken})' : ''}',
+        },
+      );
+    }
+    return saved;
   }
 
   Future<List<VisitorRecord>> listVisitors() => _repo.listVisitors();

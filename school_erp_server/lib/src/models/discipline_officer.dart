@@ -10,6 +10,9 @@ class DisciplineCase {
     required this.incidentDescription,
     required this.reportedBy,
     required this.status,
+    this.severity = 'MEDIUM',
+    this.reporterUserId = '',
+    this.reporterRole = '',
     this.witnesses = const [],
     this.evidenceAttachments = const [],
     this.investigationNotes = const [],
@@ -25,6 +28,9 @@ class DisciplineCase {
   final String incidentDescription;
   final String reportedBy;
   final String status;
+  final String severity;
+  final String reporterUserId;
+  final String reporterRole;
   final List<String> witnesses;
   final List<String> evidenceAttachments;
   final List<InvestigationNote> investigationNotes;
@@ -35,11 +41,16 @@ class DisciplineCase {
         'studentId': studentId,
         'studentName': studentName,
         'classLabel': classLabel,
+        'className': classLabel,
         'incidentDate': incidentDate,
         'incidentCategory': incidentCategory,
         'incidentDescription': incidentDescription,
+        'description': incidentDescription,
         'reportedBy': reportedBy,
         'status': status,
+        'severity': severity,
+        if (reporterUserId.isNotEmpty) 'reporterUserId': reporterUserId,
+        if (reporterRole.isNotEmpty) 'reporterRole': reporterRole,
         'witnesses': witnesses,
         'evidenceAttachments': evidenceAttachments,
         'investigationNotes': investigationNotes.map((e) => e.toJson()).toList(),
@@ -56,6 +67,9 @@ class DisciplineCase {
         incidentDescription: incidentDescription,
         reportedBy: reportedBy,
         status: status ?? this.status,
+        severity: severity,
+        reporterUserId: reporterUserId,
+        reporterRole: reporterRole,
         witnesses: witnesses,
         evidenceAttachments: evidenceAttachments,
         investigationNotes: investigationNotes ?? this.investigationNotes,
@@ -66,12 +80,15 @@ class DisciplineCase {
         caseNumber: json['caseNumber'] as String? ?? '',
         studentId: json['studentId'] as String? ?? '',
         studentName: json['studentName'] as String? ?? '',
-        classLabel: json['classLabel'] as String? ?? '',
+        classLabel: (json['classLabel'] ?? json['className']) as String? ?? '',
         incidentDate: json['incidentDate'] as String? ?? '',
-        incidentCategory: json['incidentCategory'] as String? ?? '',
-        incidentDescription: json['incidentDescription'] as String? ?? '',
+        incidentCategory: (json['incidentCategory'] ?? json['category'] ?? 'MISCONDUCT') as String,
+        incidentDescription: (json['incidentDescription'] ?? json['description']) as String? ?? '',
         reportedBy: json['reportedBy'] as String? ?? '',
         status: json['status'] as String? ?? 'OPEN',
+        severity: json['severity'] as String? ?? 'MEDIUM',
+        reporterUserId: json['reporterUserId'] as String? ?? '',
+        reporterRole: json['reporterRole'] as String? ?? '',
         witnesses: (json['witnesses'] as List<dynamic>? ?? []).cast<String>(),
         evidenceAttachments: (json['evidenceAttachments'] as List<dynamic>? ?? []).cast<String>(),
         investigationNotes: (json['investigationNotes'] as List<dynamic>? ?? [])

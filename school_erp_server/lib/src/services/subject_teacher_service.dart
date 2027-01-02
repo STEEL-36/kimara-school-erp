@@ -7,6 +7,7 @@ import 'package:school_erp_server/src/repositories/student_repository.dart';
 import 'package:school_erp_server/src/repositories/subject_teacher_repository.dart';
 import 'package:school_erp_server/src/repositories/teacher_qualification_repository.dart';
 import 'package:school_erp_server/src/services/attendance_write_service.dart';
+import 'package:school_erp_server/src/services/discipline_officer_service.dart';
 import 'package:school_erp_server/src/services/staff_assignment_sync.dart';
 import 'package:school_erp_server/src/services/staff_scope_service.dart';
 import 'package:school_erp_server/src/services/marks_pipeline_service.dart';
@@ -42,6 +43,11 @@ class SubjectTeacherService {
   final TeacherQualificationRepository? _qualifications;
   final MarksPipelineService? _marksPipeline;
   final AttendanceWriteService _attendanceWrite;
+  DisciplineOfficerService? _discipline;
+
+  void bindDisciplineOfficer(DisciplineOfficerService? service) {
+    _discipline = service;
+  }
 
   Future<List<SubjectTeacherAssignment>> getAssignments(String userId) => _repo.getAssignments(userId);
 
@@ -393,10 +399,27 @@ class SubjectTeacherService {
   Future<SubjectDisciplineReferral> createDisciplineReferral(String userId, Map<String, dynamic> body) async {
     await _requireAssignment(userId);
     final id = body['id'] as String? ?? 'sdr-${DateTime.now().millisecondsSinceEpoch}';
-    return _repo.saveDisciplineReferral(
+    final saved = await _repo.saveDisciplineReferral(
       userId,
       SubjectDisciplineReferral.fromJson({...body, 'id': id, 'status': body['status'] ?? 'REFERRED'}),
     );
+    if (_discipline != null && body['forwardToDisciplineOffice'] != false) {
+      await _discipline!.submitStaffReport(
+        schoolId: '${body['schoolId'] ?? 'sch-1'}',
+        reporterUserId: userId,
+        reporterName: '${body['reporterName'] ?? 'Subject Teacher'}',
+        reporterRole: 'subjectTeacher',
+        body: {
+          ...body,
+          'studentId': saved.studentId,
+          'studentName': saved.studentName,
+          'classLabel': '${saved.className} ${saved.streamName}'.trim(),
+          'incidentDescription': '${saved.subject}: ${saved.description}',
+          'severity': saved.severity,
+        },
+      );
+    }
+    return saved;
   }
 
   Future<List<TeachingDiaryEntry>> listDiaryEntries(String userId) => _repo.listDiaryEntries(userId);

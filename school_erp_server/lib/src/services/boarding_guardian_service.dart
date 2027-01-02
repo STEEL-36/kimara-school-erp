@@ -2,12 +2,18 @@ import 'package:school_erp_server/src/models/boarding_guardian.dart';
 import 'package:school_erp_server/src/models/head_boarding.dart';
 import 'package:school_erp_server/src/repositories/boarding_guardian_repository.dart';
 import 'package:school_erp_server/src/repositories/head_boarding_repository.dart';
+import 'package:school_erp_server/src/services/discipline_officer_service.dart';
 
 class BoardingGuardianService {
   BoardingGuardianService(this._boardingRepo, this._guardianRepo);
 
   final HeadBoardingRepository _boardingRepo;
   final BoardingGuardianRepository _guardianRepo;
+  DisciplineOfficerService? _discipline;
+
+  void bindDisciplineOfficer(DisciplineOfficerService? service) {
+    _discipline = service;
+  }
 
   Future<Map<String, dynamic>> dashboardOverview(String userId) async {
     final assignment = await _guardianRepo.assignmentForUser(userId);
@@ -210,12 +216,29 @@ class BoardingGuardianService {
       throw StateError('Action requires head matron/patron approval');
     }
     final id = body['id'] as String? ?? 'dsc-g-${DateTime.now().millisecondsSinceEpoch}';
-    return _boardingRepo.saveDiscipline(HostelDisciplineRecord.fromJson({
+    final saved = await _boardingRepo.saveDiscipline(HostelDisciplineRecord.fromJson({
       ...body,
       'id': id,
       'incidentDate': body['incidentDate'] ?? DateTime.now().toIso8601String().split('T').first,
       'status': action.toLowerCase().contains('referral') ? 'REFERRED' : 'WARNING',
     }));
+    if (_discipline != null &&
+        (action.toLowerCase().contains('referral') || body['forwardToDisciplineOffice'] == true)) {
+      await _discipline!.submitStaffReport(
+        schoolId: '${body['schoolId'] ?? 'sch-1'}',
+        reporterUserId: userId,
+        reporterName: '${body['reporterName'] ?? assignment.roleTitle}',
+        reporterRole: 'boardingGuardian',
+        body: {
+          ...body,
+          'studentId': saved.studentId,
+          'studentName': saved.studentName,
+          'incidentCategory': saved.incidentType.isNotEmpty ? saved.incidentType : 'HOSTEL_MISCONDUCT',
+          'incidentDescription': '${saved.description} ($action)',
+        },
+      );
+    }
+    return saved;
   }
 
   Future<List<RoomInspectionReport>> listInspections(String userId) => _guardianRepo.listInspections(userId);

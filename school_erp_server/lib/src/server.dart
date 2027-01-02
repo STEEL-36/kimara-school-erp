@@ -829,6 +829,11 @@ class SchoolErpServer {
     if (_unusedPiiReady) {
       _log.info('pii_cipher_configured');
     }
+    _headBoardingService.bindDisciplineOfficer(_disciplineOfficerService);
+    _boardingGuardianService.bindDisciplineOfficer(_disciplineOfficerService);
+    _classTeacherService.bindDisciplineOfficer(_disciplineOfficerService);
+    _subjectTeacherService.bindDisciplineOfficer(_disciplineOfficerService);
+    _disciplineOfficerService.bindStudents(_buildStudentRepository(_env));
     _schoolDriverService.bindLeaveRepository(_studentLeaveService.leaveRepo, students: _studentService);
     _headDriverService.bindLeaveRepository(_studentLeaveService.leaveRepo, students: _studentService);
     _academicStructureService.bindBranding(_schoolBrandingService, schoolId: 'sch-1');
@@ -1974,6 +1979,76 @@ class SchoolErpServer {
             return;
           }
           _writeJson(request.response, HttpStatus.ok, await _disciplineOfficerService.dashboardOverview());
+          return;
+        }
+
+        if (path == '/api/v1/discipline/staff-reports/students' && method == 'GET') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canReportStudentToDiscipline(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Staff role required'});
+            return;
+          }
+          final q = request.uri.queryParameters['q'] ?? '';
+          final items = await _disciplineOfficerService.searchStudentsForReport(
+            tenant.activeSchoolId,
+            query: q,
+          );
+          _writeJson(request.response, HttpStatus.ok, {'items': items});
+          return;
+        }
+
+        if (path == '/api/v1/discipline/staff-reports' && method == 'GET') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canReportStudentToDiscipline(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Staff role required'});
+            return;
+          }
+          final items = await _disciplineOfficerService.listCasesByReporter(tenant.userId);
+          _writeJson(request.response, HttpStatus.ok, {'items': items.map((e) => e.toJson()).toList()});
+          return;
+        }
+
+        if (path == '/api/v1/discipline/staff-reports' && method == 'POST') {
+          final tenant = await _resolveTenant(request);
+          if (tenant == null) {
+            _writeJson(request.response, HttpStatus.unauthorized, {'error': 'Unauthorized'});
+            return;
+          }
+          if (!_rbac.canReportStudentToDiscipline(tenant.activeRole)) {
+            _writeJson(request.response, HttpStatus.forbidden, {'error': 'Staff role required'});
+            return;
+          }
+          final body = await utf8.decoder.bind(request).join();
+          final data = body.isEmpty ? <String, dynamic>{} : Map<String, dynamic>.from(jsonDecode(body) as Map);
+          final reporter = await _userRepository.findById(tenant.userId);
+          try {
+            final created = await _disciplineOfficerService.submitStaffReport(
+              schoolId: tenant.activeSchoolId,
+              reporterUserId: tenant.userId,
+              reporterName: reporter?.fullName ?? '',
+              reporterRole: tenant.activeRole.name,
+              body: data,
+            );
+            await _recordAuditEvent(
+              actorUserId: tenant.userId,
+              actorRole: tenant.activeRole.name,
+              action: 'DISCIPLINE_STAFF_REPORT',
+              resourceType: 'discipline_case',
+              resourceId: created.id,
+              afterData: created.toJson(),
+            );
+            _writeJson(request.response, HttpStatus.created, created.toJson());
+          } on StateError catch (e) {
+            _writeJson(request.response, HttpStatus.badRequest, {'error': e.message});
+          }
           return;
         }
 

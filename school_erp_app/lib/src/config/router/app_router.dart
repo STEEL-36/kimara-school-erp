@@ -122,6 +122,7 @@ import 'package:school_erp_app/src/features/enterprise_suite/presentation/necta_
 import 'package:school_erp_app/src/features/enterprise_suite/presentation/public_apply_verify_page.dart';
 import 'package:school_erp_app/src/features/enterprise_suite/presentation/student_portal_page.dart';
 import 'package:school_erp_app/src/features/discipline/presentation/discipline_hub_page.dart';
+import 'package:school_erp_app/src/features/discipline/presentation/staff_discipline_report_page.dart';
 import 'package:school_erp_app/src/features/finance/presentation/fee_receipt_page.dart';
 import 'package:school_erp_app/src/features/finance/presentation/finance_categories_page.dart';
 import 'package:school_erp_app/src/features/finance/presentation/finance_hub_page.dart';
@@ -796,6 +797,10 @@ final appRouterProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: 'cases',
                 builder: (_, __) => const ModuleSectionPage(config: ModuleConfigs.discipline, tabIndex: 0),
+              ),
+              GoRoute(
+                path: 'report',
+                builder: (_, __) => const StaffDisciplineReportPage(),
               ),
             ],
           ),
