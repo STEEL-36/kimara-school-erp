@@ -9,9 +9,11 @@ import 'package:responsive_framework/responsive_framework.dart';
 import 'package:school_erp_app/l10n/app_localizations.dart';
 import 'package:school_erp_app/src/core/auth/auth_session.dart';
 import 'package:school_erp_app/src/core/auth/user_role.dart';
+import 'package:school_erp_app/src/core/navigation/dedicated_role_access.dart';
 import 'package:school_erp_app/src/features/authentication/providers/auth_provider.dart';
 import 'package:school_erp_app/src/features/finance/presentation/finance_categories_page.dart';
 import 'package:school_erp_app/src/features/finance/presentation/finance_payment_page.dart';
+import 'package:school_erp_app/src/features/parent/presentation/parent_dedicated_pages.dart';
 import 'package:school_erp_app/src/features/students/domain/student_detail.dart';
 import 'package:school_erp_app/src/features/students/presentation/widgets/student_finance_assignment_fields.dart';
 import 'package:school_erp_app/src/services/network/dio_provider.dart';
@@ -160,6 +162,64 @@ class _FakeFeePlanAdapter implements HttpClientAdapter {
       postedPayments.add(data);
       return ResponseBody.fromString(
         jsonEncode({'id': 'pay-101', ...data}),
+        200,
+        headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+      );
+    }
+    if (options.path == '/api/v1/parent/children' && options.method == 'GET') {
+      return ResponseBody.fromString(
+        jsonEncode({
+          'items': [
+            {'id': 'st-2', 'fullName': 'Musa Juma', 'className': 'Form I'},
+          ],
+        }),
+        200,
+        headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+      );
+    }
+    if (options.path == '/api/v1/parent/children/st-2/fees' && options.method == 'GET') {
+      return ResponseBody.fromString(
+        jsonEncode({
+          'summary': {
+            'totalFeesTzs': 550000,
+            'amountPaidTzs': 100000,
+            'balanceTzs': 450000,
+            'bankControlNumber': '991230004567',
+          },
+          'invoices': [
+            {
+              'id': 'inv-trans-1',
+              'invoiceNo': 'INV-2026-0003-P1',
+              'feeCategory': 'TRANSPORT',
+              'installmentLabel': 'Day Scholar Bus Transport — Bus Inst 1/3',
+              'amountDue': 100000,
+              'amountPaid': 100000,
+              'dueDate': '2026-02-01',
+              'status': 'PAID',
+            },
+            {
+              'id': 'inv-day-1',
+              'invoiceNo': 'INV-2026-0002-P1',
+              'feeCategory': 'TUITION',
+              'installmentLabel': 'Form I Day Tuition — Installment 1/2',
+              'amountDue': 450000,
+              'amountPaid': 0,
+              'dueDate': '2026-02-01',
+              'status': 'PENDING',
+            },
+          ],
+          'payments': [
+            {
+              'id': 'pay-101',
+              'invoiceId': 'inv-trans-1',
+              'invoiceNo': 'INV-2026-0003-P1',
+              'amount': 100000,
+              'method': 'CASH',
+              'controlNumber': '991230004567',
+              'paidAt': '2026-02-01T09:00:00Z',
+            },
+          ],
+        }),
         200,
         headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
       );
@@ -400,5 +460,45 @@ void main() {
     expect(adapter.postedPayments.first['invoiceId'], 'inv-trans-1');
     expect(adapter.postedPayments.first['amount'], 60000.0);
     expect(find.text('Receipt inv-trans-1'), findsOneWidget);
+  });
+
+  testWidgets('ParentFeesPage shows invoices and receipt links and Parent role allows /finance/receipt', (tester) async {
+    expect(dedicatedRoleAllowsPath(UserRole.parent, '/finance/receipt/inv-trans-1'), isTrue);
+    expect(dedicatedRoleAllowsPath(UserRole.parent, '/finance/invoices'), isTrue);
+
+    tester.view.physicalSize = const Size(1280, 960);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final adapter = _FakeFeePlanAdapter();
+    final dio = Dio(BaseOptions(baseUrl: 'http://localhost'))..httpClientAdapter = adapter;
+    const parentSession = AuthSession(
+      userId: 'usr-parent',
+      email: 'parent@kimara.tz',
+      fullName: 'Parent User',
+      roles: {UserRole.parent},
+      accessToken: 'tok',
+      refreshToken: 'ref',
+      institutionId: 'sch-1',
+      activeRoleCode: 'parent',
+    );
+
+    await tester.pumpWidget(
+      _wrapTestApp(
+        child: const ParentFeesPage(),
+        dio: dio,
+        session: parentSession,
+        wrapScroll: false,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('991230004567'), findsOneWidget);
+    expect(find.text('Day Scholar Bus Transport — Bus Inst 1/3'), findsOneWidget);
+    expect(find.text('Form I Day Tuition — Installment 1/2'), findsOneWidget);
+    expect(find.text('Official Payment Receipts'), findsOneWidget);
+    expect(find.text('Receipt'), findsOneWidget);
+    expect(find.text('View / PDF'), findsOneWidget);
   });
 }

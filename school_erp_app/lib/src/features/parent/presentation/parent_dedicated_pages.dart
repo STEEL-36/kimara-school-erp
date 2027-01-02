@@ -448,6 +448,7 @@ class ParentFeesPage extends ConsumerWidget {
             onRetry: () => ref.invalidate(parentFeesProvider(studentId)),
             builder: (data) {
               final invoices = (data['invoices'] as List<dynamic>? ?? data['items'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+              final payments = (data['payments'] as List<dynamic>? ?? const []).cast<Map<String, dynamic>>();
               final summary = (data['summary'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
               final totalDue = summary['totalFeesTzs'] ?? data['totalFeesTzs'] ?? data['totalDue'] ?? data['amountDue'];
               final totalPaid = summary['amountPaidTzs'] ?? data['amountPaidTzs'] ?? data['totalPaid'] ?? data['amountPaid'];
@@ -469,16 +470,64 @@ class ParentFeesPage extends ConsumerWidget {
                     ),
                   ),
                   const SizedBox(height: AppSpacing.lg),
-                  for (final inv in invoices)
-                    EnterpriseTimelineCard(
-                      title: '${inv['installmentLabel'] ?? inv['invoiceNo'] ?? l10n.invoiceLabel}',
-                      subtitle:
-                          '${inv['invoiceNo'] ?? ''} · ${_tzs(inv['amountDue'])}'
-                          '${inv['feeCategory'] != null ? ' · ${inv['feeCategory']}' : ''}'
-                          '${inv['dueDate'] != null ? ' · Due ${inv['dueDate']}' : ''}',
-                      status: inv['status']?.toString(),
-                      leading: const Icon(Icons.receipt_long_outlined),
+                  for (final inv in invoices) ...[
+                    Builder(
+                      builder: (context) {
+                        final paid = double.tryParse('${inv['amountPaid'] ?? 0}') ?? 0;
+                        final status = '${inv['status'] ?? ''}'.toUpperCase();
+                        final invId = inv['id']?.toString() ?? '';
+                        final hasPayment = paid > 0 || status == 'PAID' || status == 'PARTIAL';
+                        return EnterpriseTimelineCard(
+                          title: '${inv['installmentLabel'] ?? inv['invoiceNo'] ?? l10n.invoiceLabel}',
+                          subtitle:
+                              '${inv['invoiceNo'] ?? ''} · ${_tzs(inv['amountDue'])}'
+                              '${inv['feeCategory'] != null ? ' · ${inv['feeCategory']}' : ''}'
+                              '${inv['dueDate'] != null ? ' · Due ${inv['dueDate']}' : ''}',
+                          status: inv['status']?.toString(),
+                          leading: const Icon(Icons.receipt_long_outlined),
+                          trailing: hasPayment && invId.isNotEmpty
+                              ? TextButton.icon(
+                                  onPressed: () => context.push('/finance/receipt/$invId'),
+                                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                                  label: const Text('Receipt'),
+                                )
+                              : null,
+                        );
+                      },
                     ),
+                    const SizedBox(height: AppSpacing.sm),
+                  ],
+                  if (payments.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.md),
+                    ErpSectionCard(
+                      title: 'Official Payment Receipts',
+                      child: Column(
+                        children: [
+                          for (final p in payments)
+                            ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: const Icon(Icons.verified_outlined),
+                              title: Text('Receipt · ${_tzs(p['amount'])} (${p['method'] ?? 'BANK'})'),
+                              subtitle: Text(
+                                '${p['invoiceNo'] ?? p['invoiceId'] ?? ''}'
+                                '${p['controlNumber'] != null ? ' · Ctrl ${p['controlNumber']}' : ''}'
+                                '${p['paidAt'] != null ? ' · ${p['paidAt']}' : (p['createdAt'] != null ? ' · ${p['createdAt']}' : '')}',
+                              ),
+                              trailing: FilledButton.tonalIcon(
+                                onPressed: () {
+                                  final invId = '${p['invoiceId'] ?? ''}';
+                                  final payId = '${p['id'] ?? ''}';
+                                  if (invId.isEmpty) return;
+                                  context.push('/finance/receipt/$invId?paymentId=$payId');
+                                },
+                                icon: const Icon(Icons.receipt_outlined, size: 16),
+                                label: const Text('View / PDF'),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ],
               );
             },

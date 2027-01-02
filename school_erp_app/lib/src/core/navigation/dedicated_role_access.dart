@@ -349,7 +349,11 @@ Set<String> allowedRoutesForDedicatedRole(UserRole role) {
     case UserRole.hrStaff:
       return {'/dashboard', '/hr'};
     case UserRole.parent:
-      return _routes('/parent', ParentModules.all.map((m) => m.route));
+      return {
+        ..._routes('/parent', ParentModules.all.map((m) => m.route)),
+        '/finance/receipt',
+        '/finance/invoices',
+      };
     case UserRole.student:
       return {'/dashboard', '/student'};
     case UserRole.librarian:
