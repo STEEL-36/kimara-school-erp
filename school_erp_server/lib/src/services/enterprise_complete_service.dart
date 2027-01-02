@@ -40,10 +40,15 @@ class EnterpriseCompleteService {
   final List<Map<String, dynamic>> _inMemoryGlEntries = [];
   final List<Map<String, dynamic>> _staffLeaves = [];
   List<Map<String, dynamic>> Function(String schoolId)? _hrEmployeeProvider;
+  Future<Map<String, dynamic>> Function(String schoolId, String actorId, Map<String, dynamic> body)? _poCreator;
   int _seq = 0;
 
   void bindHrEmployeeProvider(List<Map<String, dynamic>> Function(String schoolId)? provider) {
     _hrEmployeeProvider = provider;
+  }
+
+  void bindPoCreator(Future<Map<String, dynamic>> Function(String schoolId, String actorId, Map<String, dynamic> body)? creator) {
+    _poCreator = creator;
   }
 
   /// Registers GL entries when running in memory mode (tests / non-DB environments).
@@ -903,57 +908,90 @@ class EnterpriseCompleteService {
     return record;
   }
 
-  Future<List<Map<String, dynamic>>> listStoreRequisitions(String schoolId) async {
+  Future<List<Map<String, dynamic>>> listStoreRequisitions(String schoolId, {String? requestedBy}) async {
     if (_db != null) {
+      final hasFilter = requestedBy != null && requestedBy.trim().isNotEmpty;
       final res = await _db.execute(
-        'SELECT * FROM store_requisitions WHERE school_id = :schoolId ORDER BY created_at DESC',
-        {'schoolId': schoolId},
+        hasFilter
+            ? 'SELECT * FROM store_requisitions WHERE school_id = :schoolId AND requested_by = :actor ORDER BY created_at DESC'
+            : 'SELECT * FROM store_requisitions WHERE school_id = :schoolId ORDER BY created_at DESC',
+        {'schoolId': schoolId, if (hasFilter) 'actor': requestedBy.trim()},
       );
       return res.rows.map((r) => _normalize(r.assoc())).toList();
     }
-    return _storeReqs.where((r) => r['schoolId'] == schoolId).toList();
+    return _storeReqs.where((r) {
+      if (r['schoolId'] != schoolId) return false;
+      if (requestedBy != null && requestedBy.trim().isNotEmpty && r['requestedBy'] != requestedBy.trim()) {
+        return false;
+      }
+      return true;
+    }).toList();
   }
 
   Future<Map<String, dynamic>> createStoreRequisition(String schoolId, String actorId, Map<String, dynamic> body) async {
-    final itemId = '${body['itemId'] ?? ''}'.trim();
-    final qty = _i(body['quantity'], 1);
-    if (itemId.isEmpty || qty <= 0) throw ArgumentError('itemId and positive quantity required');
+    final rawItemId = '${body['itemId'] ?? ''}'.trim();
+    final itemName = '${body['itemName'] ?? rawItemId}'.trim();
+    final qty = _i(body['quantity'], 0);
+    if (itemName.isEmpty || qty <= 0) {
+      throw ArgumentError('itemName and positive quantity required');
+    }
+    final requestType = '${body['requestType'] ?? ''}'.trim().toUpperCase();
+    final isNewProcurement = rawItemId.isEmpty || requestType == 'PROCUREMENT';
+    final itemId = rawItemId.isNotEmpty ? rawItemId : 'PROC-${DateTime.now().millisecondsSinceEpoch}';
+    final initialStatus = isNewProcurement ? 'PROCUREMENT_REQUESTED' : 'PENDING';
+    final notes = '${body['notes'] ?? body['justification'] ?? ''}'.trim();
+    final requesterName = '${body['requesterName'] ?? ''}'.trim();
     final record = {
       'id': _nextId('sreq'),
       'schoolId': schoolId,
       'itemId': itemId,
-      'itemName': '${body['itemName'] ?? itemId}',
+      'itemName': itemName,
       'quantity': qty,
-      'department': '${body['department'] ?? 'Academics'}',
+      'department': '${body['department'] ?? 'Academics'}'.trim(),
       'requestedBy': actorId,
-      'status': 'PENDING',
+      if (requesterName.isNotEmpty) 'requesterName': requesterName,
+      if (notes.isNotEmpty) 'notes': notes,
+      'status': initialStatus,
     };
     if (_db != null) {
       await _db.execute(
         '''
-        INSERT INTO store_requisitions (id, school_id, item_id, item_name, quantity, department, requested_by, status)
-        VALUES (:id, :schoolId, :itemId, :itemName, :qty, :dept, :actor, 'PENDING')
+        INSERT INTO store_requisitions
+          (id, school_id, item_id, item_name, quantity, department, requested_by, requester_name, notes, status)
+        VALUES
+          (:id, :schoolId, :itemId, :itemName, :qty, :dept, :actor, :reqName, :notes, :status)
         ''',
         {
           'id': record['id'],
           'schoolId': schoolId,
           'itemId': itemId,
-          'itemName': record['itemName'],
+          'itemName': itemName,
           'qty': qty,
           'dept': record['department'],
           'actor': actorId,
+          'reqName': requesterName.isEmpty ? null : requesterName,
+          'notes': notes.isEmpty ? null : notes,
+          'status': initialStatus,
         },
       );
     } else {
-      _storeReqs.add(record);
+      _storeReqs.insert(0, record);
     }
     return record;
   }
 
   Future<Map<String, dynamic>> decideStoreRequisition(String schoolId, String actorId, Map<String, dynamic> body) async {
     final reqId = '${body['requisitionId'] ?? ''}'.trim();
+    final action = '${body['action'] ?? ''}'.trim().toUpperCase();
     final approve = body['approve'] != false;
-    final status = approve ? 'ISSUED' : 'REJECTED';
+    final String status;
+    if (action == 'NEEDS_PROCUREMENT' || action == 'PROCUREMENT_REQUESTED') {
+      status = 'PROCUREMENT_REQUESTED';
+    } else if (action == 'REJECT' || !approve) {
+      status = 'REJECTED';
+    } else {
+      status = 'ISSUED';
+    }
     if (_db != null) {
       final res = await _db.execute(
         'SELECT * FROM store_requisitions WHERE id = :id AND school_id = :schoolId LIMIT 1',
@@ -961,7 +999,7 @@ class EnterpriseCompleteService {
       );
       if (res.rows.isEmpty) throw StateError('Requisition not found');
       final req = _normalize(res.rows.first.assoc());
-      if (approve && req['status'] == 'PENDING') {
+      if (status == 'ISSUED' && (req['status'] == 'PENDING' || req['status'] == 'PROCUREMENT_REQUESTED')) {
         await _db.execute(
           'UPDATE store_items SET quantity = GREATEST(0, quantity - :qty) WHERE id = :itemId AND school_id = :schoolId',
           {'qty': _i(req['quantity'], 1), 'itemId': req['itemId'], 'schoolId': schoolId},
@@ -978,7 +1016,7 @@ class EnterpriseCompleteService {
     if (idx < 0) throw StateError('Requisition not found');
     _storeReqs[idx]['status'] = status;
     _storeReqs[idx]['approvedBy'] = actorId;
-    if (approve) {
+    if (status == 'ISSUED') {
       final iIdx = _storeItems.indexWhere((i) => i['id'] == _storeReqs[idx]['itemId']);
       if (iIdx >= 0) {
         final cur = _i(_storeItems[iIdx]['quantity']);
@@ -987,6 +1025,65 @@ class EnterpriseCompleteService {
       }
     }
     return _storeReqs[idx];
+  }
+
+  Future<Map<String, dynamic>> convertRequisitionToPo(
+    String schoolId,
+    String actorId,
+    Map<String, dynamic> body,
+  ) async {
+    if (_poCreator == null) {
+      throw StateError('Purchase Order service is not configured');
+    }
+    final reqId = '${body['requisitionId'] ?? ''}'.trim();
+    if (reqId.isEmpty) throw ArgumentError('requisitionId is required');
+    final all = await listStoreRequisitions(schoolId);
+    final req = all.where((r) => r['id'] == reqId).firstOrNull;
+    if (req == null) throw StateError('Requisition not found');
+    if ('${req['status']}' == 'PO_CREATED' || '${req['status']}' == 'REJECTED') {
+      throw StateError('Requisition is already ${req['status']}');
+    }
+    final qty = _i(req['quantity'], 1);
+    final totalTzs = _d(body['totalTzs'], 0);
+    if (totalTzs <= 0) throw ArgumentError('Positive totalTzs is required for PO');
+    final vendorName = '${body['vendorName'] ?? ''}'.trim();
+    if (vendorName.isEmpty) throw ArgumentError('vendorName is required');
+
+    final po = await _poCreator!(schoolId, actorId, {
+      'vendorId': body['vendorId'],
+      'vendorName': vendorName,
+      'department': '${body['department'] ?? req['department'] ?? 'General'}',
+      'totalTzs': totalTzs,
+      'submitNow': body['submitNow'] != false,
+      'allowOverBudgetOverride': body['allowOverBudgetOverride'] == true,
+      'items': [
+        {
+          'requisitionId': reqId,
+          'itemId': req['itemId'],
+          'name': req['itemName'],
+          'qty': qty,
+          'unitCostTzs': totalTzs / qty,
+        },
+      ],
+    });
+    final poId = '${po['id'] ?? ''}';
+    if (_db != null) {
+      await _db.execute(
+        "UPDATE store_requisitions SET status = 'PO_CREATED', po_id = :poId, approved_by = :actor WHERE id = :id AND school_id = :schoolId",
+        {'poId': poId, 'actor': actorId, 'id': reqId, 'schoolId': schoolId},
+      );
+    } else {
+      final idx = _storeReqs.indexWhere((r) => r['id'] == reqId && r['schoolId'] == schoolId);
+      if (idx >= 0) {
+        _storeReqs[idx]['status'] = 'PO_CREATED';
+        _storeReqs[idx]['poId'] = poId;
+        _storeReqs[idx]['approvedBy'] = actorId;
+      }
+    }
+    return {
+      'requisition': {...req, 'status': 'PO_CREATED', 'poId': poId},
+      'purchaseOrder': po,
+    };
   }
 
   Future<List<Map<String, dynamic>>> listFacilityTickets(String schoolId) async {

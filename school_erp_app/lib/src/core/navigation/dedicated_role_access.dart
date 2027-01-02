@@ -476,7 +476,10 @@ bool dedicatedRoleAllowsPath(UserRole role, String path) {
   if (path == '/change-password') return true;
   if (role != UserRole.parent &&
       role != UserRole.student &&
-      (path == '/discipline/report' || path.startsWith('/discipline/report?'))) {
+      (path == '/discipline/report' ||
+          path.startsWith('/discipline/report?') ||
+          path == '/store/request-materials' ||
+          path.startsWith('/store/request-materials?'))) {
     return true;
   }
   final allowed = allowedRoutesForDedicatedRole(role);
@@ -509,6 +512,11 @@ List<DedicatedRoleNavLink> dedicatedRoleNavLinks(UserRole role) {
         route: '/discipline/report',
         icon: Icons.report_problem_outlined,
       ),
+      const DedicatedRoleNavLink(
+        label: 'Request Materials',
+        route: '/store/request-materials',
+        icon: Icons.inventory_outlined,
+      ),
     ];
   }
 
@@ -526,6 +534,11 @@ List<DedicatedRoleNavLink> dedicatedRoleNavLinks(UserRole role) {
       ),
       for (final m in DisciplineOfficerModules.all)
         DedicatedRoleNavLink(label: m.title, route: m.route, icon: m.icon),
+      const DedicatedRoleNavLink(
+        label: 'Request Materials',
+        route: '/store/request-materials',
+        icon: Icons.inventory_outlined,
+      ),
     ];
   }
 
@@ -547,6 +560,11 @@ List<DedicatedRoleNavLink> dedicatedRoleNavLinks(UserRole role) {
         label: 'Report Student Case',
         route: '/discipline/report',
         icon: Icons.report_problem_outlined,
+      ),
+      const DedicatedRoleNavLink(
+        label: 'Request Materials',
+        route: '/store/request-materials',
+        icon: Icons.inventory_outlined,
       ),
     ];
   }
@@ -570,6 +588,11 @@ List<DedicatedRoleNavLink> dedicatedRoleNavLinks(UserRole role) {
         route: '/discipline/report',
         icon: Icons.report_problem_outlined,
       ),
+      const DedicatedRoleNavLink(
+        label: 'Request Materials',
+        route: '/store/request-materials',
+        icon: Icons.inventory_outlined,
+      ),
     ];
   }
 
@@ -586,6 +609,11 @@ List<DedicatedRoleNavLink> dedicatedRoleNavLinks(UserRole role) {
         label: 'Report Student Case',
         route: '/discipline/report',
         icon: Icons.report_problem_outlined,
+      ),
+      const DedicatedRoleNavLink(
+        label: 'Request Materials',
+        route: '/store/request-materials',
+        icon: Icons.inventory_outlined,
       ),
     ];
   }
@@ -687,6 +715,13 @@ List<DedicatedRoleNavLink> dedicatedRoleNavLinks(UserRole role) {
         label: 'Report Student Case',
         route: '/discipline/report',
         icon: Icons.report_problem_outlined,
+      ),
+    );
+    links.add(
+      const DedicatedRoleNavLink(
+        label: 'Request Materials',
+        route: '/store/request-materials',
+        icon: Icons.inventory_outlined,
       ),
     );
   }

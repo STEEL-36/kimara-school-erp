@@ -500,6 +500,24 @@ class _EnterpriseOperationsHubPageState extends ConsumerState<EnterpriseOperatio
                                 icon: const Icon(Icons.build_outlined),
                                 label: const Text('Report Ticket'),
                               ),
+                              OutlinedButton.icon(
+                                onPressed: () => _prompt2(
+                                  'Request Material / Purchase',
+                                  'Item Name (e.g. Chalk Boxes)',
+                                  'Quantity',
+                                  (name, qty) => _postAndReload(
+                                    '/api/v1/store/requisitions',
+                                    {
+                                      'itemName': name,
+                                      'quantity': int.tryParse(qty) ?? 1,
+                                      'requestType': 'PROCUREMENT',
+                                    },
+                                    'Material requisition sent to Store / Procurement.',
+                                  ),
+                                ),
+                                icon: const Icon(Icons.shopping_bag_outlined),
+                                label: const Text('Custom Requisition'),
+                              ),
                             ],
                           ),
                           const SizedBox(height: AppSpacing.md),
@@ -522,14 +540,28 @@ class _EnterpriseOperationsHubPageState extends ConsumerState<EnterpriseOperatio
                           for (final r in _storeReqs.whereType<Map>())
                             ListTile(
                               title: Text('Requisition: ${r['itemName']} x${r['quantity']} (${r['status']})'),
-                              trailing: r['status'] == 'PENDING'
-                                  ? FilledButton(
-                                      onPressed: () => _postAndReload(
-                                        '/api/v1/store/requisitions/approve',
-                                        {'requisitionId': r['id'], 'approve': true},
-                                        'Stock issued.',
-                                      ),
-                                      child: const Text('Approve'),
+                              trailing: (r['status'] == 'PENDING' || r['status'] == 'PROCUREMENT_REQUESTED')
+                                  ? Wrap(
+                                      spacing: 6,
+                                      children: [
+                                        FilledButton(
+                                          onPressed: () => _postAndReload(
+                                            '/api/v1/store/requisitions/approve',
+                                            {'requisitionId': r['id'], 'approve': true},
+                                            'Stock issued.',
+                                          ),
+                                          child: const Text('Approve'),
+                                        ),
+                                        if (r['status'] == 'PENDING')
+                                          OutlinedButton(
+                                            onPressed: () => _postAndReload(
+                                              '/api/v1/store/requisitions/approve',
+                                              {'requisitionId': r['id'], 'action': 'NEEDS_PROCUREMENT'},
+                                              'Forwarded to Procurement.',
+                                            ),
+                                            child: const Text('To Procurement'),
+                                          ),
+                                      ],
                                     )
                                   : null,
                             ),

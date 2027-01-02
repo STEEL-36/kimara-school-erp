@@ -284,6 +284,10 @@ class EnterpriseCompleteRoutes {
 
       // ── 7. General Store & Facilities Maintenance ─────────────────────────
       if (path == '/api/v1/store/items' && method == 'GET') {
+        if (!rbac.canRequestMaterials(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Staff role required'});
+          return true;
+        }
         writeJson(request.response, HttpStatus.ok, {'items': await service.listStoreItems(schoolId)});
         return true;
       }
@@ -296,10 +300,23 @@ class EnterpriseCompleteRoutes {
         return true;
       }
       if (path == '/api/v1/store/requisitions' && method == 'GET') {
-        writeJson(request.response, HttpStatus.ok, {'items': await service.listStoreRequisitions(schoolId)});
+        if (!rbac.canRequestMaterials(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Staff role required'});
+          return true;
+        }
+        final seeAll = rbac.canAccessStore(role) || rbac.canViewProcurement(role);
+        final items = await service.listStoreRequisitions(
+          schoolId,
+          requestedBy: seeAll ? null : actorId,
+        );
+        writeJson(request.response, HttpStatus.ok, {'items': items});
         return true;
       }
       if (path == '/api/v1/store/requisitions' && method == 'POST') {
+        if (!rbac.canRequestMaterials(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Staff role required'});
+          return true;
+        }
         writeJson(
           request.response,
           HttpStatus.created,
@@ -316,6 +333,18 @@ class EnterpriseCompleteRoutes {
           request.response,
           HttpStatus.ok,
           await service.decideStoreRequisition(schoolId, actorId, await _readBody(request)),
+        );
+        return true;
+      }
+      if (path == '/api/v1/store/requisitions/convert-to-po' && method == 'POST') {
+        if (!rbac.canManageProcurement(role)) {
+          writeJson(request.response, HttpStatus.forbidden, {'error': 'Procurement Accountant role required'});
+          return true;
+        }
+        writeJson(
+          request.response,
+          HttpStatus.created,
+          await service.convertRequisitionToPo(schoolId, actorId, await _readBody(request)),
         );
         return true;
       }

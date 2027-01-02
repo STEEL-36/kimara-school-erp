@@ -118,6 +118,7 @@ import 'package:school_erp_app/src/features/boarding/presentation/boarding_hub_p
 import 'package:school_erp_app/src/features/dashboard/presentation/dashboard_page.dart';
 import 'package:school_erp_app/src/features/enterprise_suite/presentation/enterprise_suite_page.dart';
 import 'package:school_erp_app/src/features/enterprise_suite/presentation/enterprise_operations_hub_page.dart';
+import 'package:school_erp_app/src/features/enterprise_suite/presentation/staff_material_request_page.dart';
 import 'package:school_erp_app/src/features/enterprise_suite/presentation/necta_results_page.dart';
 import 'package:school_erp_app/src/features/enterprise_suite/presentation/public_apply_verify_page.dart';
 import 'package:school_erp_app/src/features/enterprise_suite/presentation/student_portal_page.dart';
@@ -1009,6 +1010,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/student', builder: (_, __) => const StudentPortalPage()),
           GoRoute(path: '/librarian', builder: (_, __) => const EnterpriseSuitePage(initialTabIndex: 0)),
           GoRoute(path: '/storekeeper', builder: (_, __) => const EnterpriseOperationsHubPage(initialTabIndex: 4)),
+          GoRoute(path: '/store/request-materials', builder: (_, __) => const StaffMaterialRequestPage()),
           GoRoute(path: '/import', builder: (_, __) => const DataImportCenterPage()),
           GoRoute(path: '/onboarding', builder: (_, __) => const SchoolOnboardingWizardPage()),
           GoRoute(

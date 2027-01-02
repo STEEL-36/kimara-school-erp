@@ -823,6 +823,7 @@ class SchoolErpServer {
     _studentService.bindObjectStorage(ObjectStorageService(_env));
     _enterpriseSuiteService.bindFiscalPeriodGuard(_enterpriseCompleteService.assertDateInOpenPeriod);
     _enterpriseSuiteService.bindBudgetProvider(_enterpriseCompleteService.listBudgets);
+    _enterpriseCompleteService.bindPoCreator(_enterpriseSuiteService.createPurchaseOrder);
     _financeService.bindFiscalPeriodGuard(_enterpriseCompleteService.assertDateInOpenPeriod);
     _financeService.bindBrandingService(_schoolBrandingService);
     final _unusedPiiReady = PiiCipher(secret: _env['PII_ENCRYPTION_KEY'] ?? _env['JWT_SECRET']).isEnabled;

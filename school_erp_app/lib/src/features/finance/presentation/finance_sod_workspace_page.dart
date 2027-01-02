@@ -39,6 +39,7 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
   List<Map<String, dynamic>> _vouchers = const [];
   List<Map<String, dynamic>> _reconciliations = const [];
   List<Map<String, dynamic>> _statementImports = const [];
+  List<Map<String, dynamic>> _storeReqs = const [];
 
   @override
   void initState() {
@@ -89,6 +90,7 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
         (_flag('canViewDailyCashReport') || _flag('canViewAccountingReports'))
             ? _safeList(dio, '/api/v1/finance/bank-statements/imports')
             : Future.value(const <Map<String, dynamic>>[]),
+        _flag('canViewProcurement') ? _safeList(dio, '/api/v1/store/requisitions') : Future.value(const <Map<String, dynamic>>[]),
       ]);
       if (!mounted) return;
       setState(() {
@@ -102,6 +104,7 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
         _vouchers = futures[7] as List<Map<String, dynamic>>;
         _reconciliations = futures[8] as List<Map<String, dynamic>>;
         _statementImports = futures[9] as List<Map<String, dynamic>>;
+        _storeReqs = futures[10] as List<Map<String, dynamic>>;
         _loading = false;
       });
     } catch (e) {
@@ -612,6 +615,40 @@ class _FinanceSodWorkspacePageState extends ConsumerState<FinanceSodWorkspacePag
               subtitle: Text('Status: ${v['status']} · Ref: ${v['payoutReference'] ?? '-'}'),
               trailing: _buildVoucherActions(v),
             ),
+          if (_storeReqs.isNotEmpty) ...[
+            const Divider(),
+            const Text('Staff Material & Procurement Requisitions', style: TextStyle(fontWeight: FontWeight.w700)),
+            for (final req in _storeReqs.where((r) => r['status'] == 'PENDING' || r['status'] == 'PROCUREMENT_REQUESTED').take(8))
+              ListTile(
+                dense: true,
+                title: Text('${req['itemName']} x${req['quantity']} · ${req['department']}'),
+                subtitle: Text('Status: ${req['status']} · By: ${req['requesterName'] ?? req['requestedBy']}${req['notes'] != null ? ' · ${req['notes']}' : ''}'),
+                trailing: _flag('canManageProcurement')
+                    ? Wrap(
+                        spacing: 6,
+                        children: [
+                          FilledButton.tonal(
+                            onPressed: () => _openTwoFieldDialog(
+                              title: 'Convert Requisition to PO',
+                              label1: 'Vendor Name',
+                              label2: 'Total Amount (TZS)',
+                              onSave: (vendor, total) => _postAction(
+                                '/api/v1/store/requisitions/convert-to-po',
+                                {
+                                  'requisitionId': req['id'],
+                                  'vendorName': vendor,
+                                  'totalTzs': double.tryParse(total) ?? 0,
+                                },
+                                'Purchase Order created & submitted for Chief approval',
+                              ),
+                            ),
+                            child: const Text('Convert to PO'),
+                          ),
+                        ],
+                      )
+                    : null,
+              ),
+          ],
         ],
       ),
     );

@@ -245,6 +245,12 @@ const _hrOfficerShellNavigation = ShellNavigation(
           selectedIcon: Icons.report_problem,
           route: '/discipline/report',
         ),
+        ShellNavItem(
+          label: 'Request Materials',
+          icon: Icons.inventory_outlined,
+          selectedIcon: Icons.inventory,
+          route: '/store/request-materials',
+        ),
       ],
     ),
   ],

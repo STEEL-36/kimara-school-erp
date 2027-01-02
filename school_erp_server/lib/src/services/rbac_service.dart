@@ -594,6 +594,9 @@ class RbacService {
   bool canManageLibrary(ErpRole role) =>
       _isOperationalLead(role) || role == ErpRole.librarian || canManageAcademics(role);
 
+  bool canRequestMaterials(ErpRole role) =>
+      role != ErpRole.parent && role != ErpRole.student;
+
   bool canAccessStore(ErpRole role) =>
       _isOperationalLead(role) ||
       role == ErpRole.storekeeper ||
